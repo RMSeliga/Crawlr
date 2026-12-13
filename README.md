@@ -20,6 +20,12 @@ Run the tests:
 & "$env:USERPROFILE\.crawlr\venv\Scripts\python.exe" -m pytest -q tests
 ```
 
+Tests are split in two folders. `tests/unit` checks the planning logic on its own,
+and `tests/integration` drives the HTTP API end to end on a throwaway database,
+with the geocoder and bar source faked so nothing goes to the network. To run
+just one suite, put `tests/unit` or `tests/integration` in place of `tests`.
+GitHub Actions runs both suites as parallel jobs on every push and pull request.
+
 ## How it is built
 
 | Part | Where | Notes |
