@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1530">
+  <title><!--TITLE--></title>
+  <!--OG_META-->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/shared.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">crawlr</a>
+  </header>
+  <div id="status" class="status" hidden></div>
+
+  <main class="layout">
+    <section class="panel shared-panel">
+      <div id="loading" class="muted" style="padding-top:16px">Loading the crawl…</div>
+      <div id="content" hidden>
+        <h1 id="title"></h1>
+        <p id="summary" class="muted"></p>
+
+        <!-- Organiser tools -->
+        <div id="organiser" class="box organiser" hidden>
+          <h3>You're the organiser</h3>
+          <label class="field">Voting style
+            <select id="voting-mode">
+              <option value="suggestion">Suggestion: I approve changes</option>
+              <option value="democratic">Democratic: majority decides</option>
+            </select>
+          </label>
+          <label class="check"><input id="allow-suggestions" type="checkbox"> Friends can suggest bars</label>
+          <label class="check"><input id="show-attendees" type="checkbox"> Friends can see who's coming</label>
+          <div class="row wrap">
+            <button id="copy-link" class="primary">Copy link for friends</button>
+            <a id="edit-in-builder" class="button ghost" href="/">Edit in builder</a>
+            <button id="rotate-link" class="ghost danger">Turn off this link</button>
+          </div>
+        </div>
+
+        <!-- RSVP -->
+        <div class="box">
+          <h3 id="rsvp-heading">Are you in?</h3>
+          <form id="rsvp-form" class="rsvp-form" autocomplete="off">
+            <input id="rsvp-name" maxlength="30" placeholder="Your name" aria-label="Your name" required>
+            <div class="rsvp-btns">
+              <button type="submit" data-rsvp="in" class="rsvp in">I'm in</button>
+              <button type="submit" data-rsvp="maybe" class="rsvp maybe">Maybe</button>
+              <button type="submit" data-rsvp="out" class="rsvp out">Can't make it</button>
+            </div>
+          </form>
+          <p id="counts" class="muted"></p>
+          <ul id="attendees" class="attendees"></ul>
+        </div>
+
+        <h3>The route</h3>
+        <p id="vote-help" class="muted small"></p>
+        <ol id="stops" class="stops"></ol>
+
+        <div id="suggest-section" hidden>
+          <h3>Suggested bars</h3>
+          <div id="suggestions"></div>
+          <details id="suggest-box" class="box">
+            <summary>Suggest a bar</summary>
+            <input id="suggest-search" type="search" placeholder="Search bars near the route" aria-label="Search bars">
+            <label class="field">Put it after
+              <select id="suggest-after"></select>
+            </label>
+            <ul id="suggest-results" class="results"></ul>
+          </details>
+        </div>
+
+        <p class="muted small" id="updated"></p>
+      </div>
+    </section>
+    <section class="map-wrap"><div id="map"></div></section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/static/shared.js"></script>
+</body>
+</html>

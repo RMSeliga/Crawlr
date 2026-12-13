@@ -31,7 +31,8 @@ Run the tests:
 | Walking routes | `backend/crawlr/routing.py` | Free OSRM foot router, falls back to a straight-line estimate |
 | Suggestions | `backend/crawlr/planner.py` | Pure functions: `suggest_crawls`, `clusters`, `dedupe_bars` |
 | Storage | `backend/crawlr/store.py` | SQLite at `%USERPROFILE%\.crawlr\data\crawlr.db` |
-| Frontend | `frontend/` | Plain HTML/JS + Leaflet from a CDN. No build step |
+| Sharing | `backend/crawlr/sharing.py` | Links for friends, RSVPs, suggestions, votes, link previews |
+| Frontend | `frontend/` | Plain HTML/JS + Leaflet from a CDN. No build step. `shared.*` is the friends' page |
 
 Runtime data and the Python environment live outside OneDrive on purpose, so
 OneDrive never syncs thousands of package files or a database mid-write.
@@ -50,12 +51,38 @@ OneDrive never syncs thousands of package files or a database mid-write.
 ### Settings (environment variables)
 
 `CRAWLR_BAR_PROVIDER`, `CRAWLR_WALK_ROUTER` (`osrm` or `estimate`),
-`CRAWLR_DATA_DIR`, `CRAWLR_CITY_REFRESH_DAYS`, `CRAWLR_MAX_CITY_AREA_KM2`.
+`CRAWLR_DATA_DIR`, `CRAWLR_CITY_REFRESH_DAYS`, `CRAWLR_MAX_CITY_AREA_KM2`,
+`CRAWLR_PUBLIC_BASE_URL`.
 See `backend/crawlr/config.py`.
+
+## Sharing a crawl
+
+**Save & share** in the builder gives a link like `/c/k7Qm2xPa`. Anyone with it can
+open the crawl on a phone without an account, say whether they're in, vote on
+stops and suggest other bars nearby. Pick a voting style before the first save
+(you can switch it later on the shared page):
+
+* **Suggestion**: votes are advice; you add or dismiss each suggested bar.
+* **Democratic**: a suggested bar joins the route once more than half of the people
+  who said "I'm in" upvote it, and a stop drops once more than half vote to skip it.
+
+Later saves update the same link. The browser that created the crawl is the
+organiser; the builder also shows a private organiser link for your other
+devices. "Turn off this link" on the shared page replaces it with a new one.
+
+Shared pages carry Open Graph tags and a 1200x630 preview image, so the link
+shows a card in WhatsApp, iMessage and similar. Chat apps and friends can only
+reach the link once Crawlr runs on a public address; set
+`CRAWLR_PUBLIC_BASE_URL` (e.g. `https://crawlr.example.com`) there so links and
+previews use it.
 
 ## Known gaps (v1)
 
-* Saved crawl links only work on this computer; real sharing is the next step.
+* Shared links only work for friends once the app is hosted online (or reached
+  through a tunnel); on the laptop alone they open only on this computer.
+* A crawl has a start time but no date yet, so there's no calendar file.
+* Organiser edits and friends' votes on the same crawl are last-write-wins; the
+  builder warns before saving over changes friends' votes made.
 * Overture data has some noise (a coffee chain tagged "bar", duplicate venues at
   one address). Several bars can share a point, so some walks show as 0 m.
 * Suggestions use straight-line walking estimates; the builder replaces them

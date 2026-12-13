@@ -19,6 +19,7 @@ const kindColor = (k) => (KINDS[k] || { color: "#6c3fd1" }).color;
 
 const LS_CRAWL = "crawlr.crawl";
 const LS_CITY = "crawlr.city";
+const LS_SHARE = "crawlr.share"; // {crawl_id, slug, edit_token} of the shared crawl being edited
 
 const state = {
   city: null,
@@ -28,6 +29,8 @@ const state = {
   route: null, // {legs, geometry, total_walk_min, source}
   suggestions: [],
   previewIndex: null,
+  serverStops: null, // bar ids of the shared crawl as last loaded or saved, to spot friends' changes
+  share: null, // set once this crawl has a link for friends; saves then update it in place
 };
 
 // ------------------------------------------------------------------ utils
@@ -46,8 +49,8 @@ function haversine(aLat, aLon, bLat, bLon) {
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
     ...opts,
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (!res.ok) {
@@ -298,19 +301,74 @@ function stopsFromApi(apiStops) {
   })).filter((s) => s.bar);
 }
 
+function setShare(share) {
+  state.share = share;
+  if (share) {
+    localStorage.setItem(LS_SHARE, JSON.stringify(share));
+    localStorage.setItem(`crawlr.edit.${share.slug}`, share.edit_token); // lets the shared page show organiser tools
+  } else {
+    localStorage.removeItem(LS_SHARE);
+    state.serverStops = null;
+  }
+  renderShareControls();
+}
+
+function renderShareControls() {
+  $("#save-btn").textContent = state.share ? "Save changes" : "Save & share";
+  $("#voting-wrap").hidden = !!state.share;
+}
+
+/** Save the crawl. The first save creates a link for friends; later saves update that same link. */
 async function saveCrawl() {
   try {
-    const saved = await api("/api/crawls", { method: "POST", body: crawlForApi() });
-    state.crawl.id = saved.id;
+    const body = crawlForApi();
+    let share = state.share;
+    if (share) {
+      const latest = await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`);
+      const ids = (stops) => stops.map((s) => s.bar_id).join(",");
+      if (state.serverStops != null && ids(latest.stops) !== state.serverStops
+          && !confirm("Friends' votes changed this crawl's stops since you opened it. Save your version over theirs?")) return;
+      await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`, {
+        method: "PUT", body: { ...body, id: share.crawl_id }, headers: { "X-Edit-Token": share.edit_token },
+      });
+    } else {
+      const saved = await api("/api/crawls", { method: "POST", body });
+      const info = await api(`/api/crawls/${encodeURIComponent(saved.id)}/share`, {
+        method: "POST", body: { voting_mode: $("#voting-mode").value },
+      });
+      share = { crawl_id: saved.id, slug: info.slug, edit_token: info.edit_token };
+      setShare(share);
+    }
+    state.crawl.id = share.crawl_id;
+    state.serverStops = body.stops.map((s) => s.bar_id).join(",");
     persistCrawl();
-    const url = `${location.origin}/?crawl=${encodeURIComponent(saved.id)}`;
-    const box = $("#share");
-    box.hidden = false;
-    box.innerHTML = `Saved. Link: <a href="${esc(url)}">${esc(url)}</a><br><span class="muted">For now this link only works on this computer; sharing with friends comes next.</span>`;
-    if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+    showShareBox(share);
   } catch (e) {
-    setStatus(`Could not save: ${e.message}`, "error");
+    if (state.share && /organiser|exist/i.test(e.message)) {
+      setShare(null); // the link was turned off or isn't ours: the next save makes a new one
+      setStatus("That crawl's link was turned off, so it couldn't be updated. Press Save again for a new link.", "error");
+    } else {
+      setStatus(`Could not save: ${e.message}`, "error");
+    }
   }
+}
+
+function showShareBox(share) {
+  const url = `${location.origin}/c/${encodeURIComponent(share.slug)}`;
+  const organiserUrl = `${url}?edit=${encodeURIComponent(share.edit_token)}`;
+  const box = $("#share");
+  box.hidden = false;
+  box.innerHTML = `
+    <div><b>Saved.</b> Link for friends (no account needed):</div>
+    <div class="share-link"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>
+    <div class="row"><button class="primary" id="share-send">Send to friends</button><a class="ghost-link" href="${esc(url)}" target="_blank" rel="noopener">Open RSVP page</a></div>
+    <details class="muted"><summary>Organiser link for your other devices (keep it private)</summary><div class="share-link">${esc(organiserUrl)}</div></details>
+    ${location.hostname === "localhost" || location.hostname === "127.0.0.1" ? '<div class="muted">This app is running on this computer, so friends can only open the link once Crawlr is hosted online.</div>' : ""}`;
+  box.querySelector("#share-send").onclick = async () => {
+    if (navigator.share) { try { await navigator.share({ title: state.crawl.title || "Bar crawl", url }); return; } catch (_) {} }
+    try { await navigator.clipboard.writeText(url); setStatus("Link copied."); setTimeout(() => setStatus(null), 3000); }
+    catch (_) { prompt("Copy this link:", url); }
+  };
 }
 
 // ------------------------------------------------------------------ bar search
@@ -451,6 +509,7 @@ $("#clear-btn").addEventListener("click", () => {
   state.crawl = { id: null, title: "", start_time: state.crawl.start_time, stops: [] };
   $("#crawl-title").value = "";
   $("#share").hidden = true;
+  setShare(null); // a cleared crawl is a new crawl with its own link
   crawlChanged();
 });
 $("#suggest-form").addEventListener("submit", runSuggest);
@@ -465,6 +524,21 @@ async function init() {
     try { saved = await api(`/api/crawls/${encodeURIComponent(crawlId)}`); }
     catch (e) { setStatus(`Could not open that crawl: ${e.message}`, "error"); }
   }
+  let share = null;
+  try { share = JSON.parse(localStorage.getItem(LS_SHARE) || "null"); } catch (_) {}
+  if (crawlId) {
+    // Opened from a shared page's "Edit in builder": edit that crawl in place if we organise it.
+    const slug = new URLSearchParams(location.search).get("share");
+    const token = slug && localStorage.getItem(`crawlr.edit.${slug}`);
+    if (token) share = { crawl_id: crawlId, slug, edit_token: token };
+    else if (share?.crawl_id !== crawlId) share = null; // someone else's crawl: saving makes your own copy
+  }
+  state.share = share;
+  if (share && !saved) {
+    // A shared crawl can change through friends' votes: start from the server's copy.
+    try { saved = await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`); } catch (_) {}
+  }
+  if (share && saved?.id === share.crawl_id) state.serverStops = (saved.stops || []).map((s) => s.bar_id).join(",");
   if (!saved) {
     try { saved = JSON.parse(localStorage.getItem(LS_CRAWL) || "null"); } catch (_) {}
   }
@@ -488,6 +562,8 @@ async function init() {
     $("#start-time").value = state.crawl.start_time;
   }
   renderResults();
+  renderShareControls();
+  if (state.share) setShare(state.share);
   crawlChanged({ fit: state.crawl.stops.length > 0 });
   if (!city) setStatus('Type a city and press Load to get started (try "Toronto").');
 }

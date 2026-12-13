@@ -37,8 +37,14 @@
         <p id="stops-empty" class="muted">No stops yet. Search below or tap a bar on the map.</p>
         <div id="totals" class="totals" hidden></div>
 
+        <label id="voting-wrap" class="voting">Friends' votes
+          <select id="voting-mode" aria-label="Voting style">
+            <option value="suggestion">Suggestion: I approve changes</option>
+            <option value="democratic">Democratic: majority decides</option>
+          </select>
+        </label>
         <div class="row actions">
-          <button id="save-btn" class="primary">Save &amp; get link</button>
+          <button id="save-btn" class="primary">Save &amp; share</button>
           <button id="clear-btn" class="ghost">Clear</button>
         </div>
         <div id="share" class="share" hidden></div>
