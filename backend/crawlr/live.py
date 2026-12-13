@@ -1,4 +1,4 @@
-"""The crawl while it happens: start and end, the drink log and rounds.
+"""The crawl while it happens: start and end, the drink log, rounds and live location.
 
 The organiser starts a shared crawl. That locks the attendee list (everyone who said
 "I'm in"; the organiser can still add or drop people) and builds the round order.
@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import random
 import secrets
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -30,6 +31,8 @@ DrinkKind = Literal["beer", "cider", "wine", "cocktail", "shot", "soft", "water"
 DRINK_KINDS = ["beer", "cider", "wine", "cocktail", "shot", "soft", "water"]
 MAX_DRINKS_PER_PERSON = 200
 ROUND_MIN = 30  # about one round per 30 minutes of a stop's stay
+LOCATION_MIN_INTERVAL_S = 10  # updates closer together than this are ignored
+LOCATION_KEEP_H = 12  # backstop: any point older than this is deleted
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_state (
@@ -65,6 +68,17 @@ CREATE TABLE IF NOT EXISTS rounds (
     bought INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS rounds_crawl ON rounds(crawl_id);
+-- Live location: opt-in, only the latest point per person (no trail), deleted when the
+-- person stops sharing, leaves the crawl or the crawl ends, and after LOCATION_KEEP_H at most.
+CREATE TABLE IF NOT EXISTS live_locations (
+    crawl_id TEXT NOT NULL REFERENCES shares(crawl_id) ON DELETE CASCADE,
+    participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    accuracy_m REAL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (crawl_id, participant_id)
+);
 """
 
 
@@ -101,6 +115,12 @@ class BoughtRequest(BaseModel):
 
 class SwapRequest(BaseModel):
     with_round_id: int
+
+
+class LocationRequest(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy_m: Optional[float] = Field(default=None, ge=0, le=100000)
 
 
 # --------------------------------------------------------------------------- rounds
@@ -234,6 +254,7 @@ def build_router(get_store) -> APIRouter:
 
     def remove_attendee(con, crawl_id: str, pid: int) -> None:
         con.execute("DELETE FROM live_attendees WHERE crawl_id = ? AND participant_id = ?", (crawl_id, pid))
+        con.execute("DELETE FROM live_locations WHERE crawl_id = ? AND participant_id = ?", (crawl_id, pid))
         # Their rounds not bought yet become up for grabs.
         con.execute(
             "UPDATE rounds SET participant_id = NULL WHERE crawl_id = ? AND participant_id = ? AND bought = 0",
@@ -271,6 +292,7 @@ def build_router(get_store) -> APIRouter:
                 per_stop[d["stop_bar_id"]] = per_stop.get(d["stop_bar_id"], 0) + 1
             by_kind[d["kind"]] = by_kind.get(d["kind"], 0) + 1
         rounds = con.execute("SELECT * FROM rounds WHERE crawl_id = ? ORDER BY seq", (crawl_id,)).fetchall()
+        locations = con.execute("SELECT * FROM live_locations WHERE crawl_id = ?", (crawl_id,)).fetchall()
         not_yet = [
             {"id": x["id"], "name": x["display_name"]}
             for x in con.execute(
@@ -305,6 +327,12 @@ def build_router(get_store) -> APIRouter:
             ],
             "others": not_yet,  # organiser only: people who said maybe/no, to add late
             "totals": {"drinks": len(drinks), "by_kind": by_kind, "by_stop": per_stop},
+            "sharing_location": bool(my_id) and any(l["participant_id"] == my_id for l in locations),
+            "locations": [
+                {"id": l["participant_id"], "name": names.get(l["participant_id"]), "me": l["participant_id"] == my_id,
+                 "lat": l["lat"], "lon": l["lon"], "accuracy_m": l["accuracy_m"], "at": l["updated_at"]}
+                for l in locations if l["participant_id"] in names
+            ],
             "rounds": [
                 {"id": r["id"], "seq": r["seq"], "stop_bar_id": r["stop_bar_id"],
                  "buyer_id": r["participant_id"], "buyer": names.get(r["participant_id"]),
@@ -313,10 +341,15 @@ def build_router(get_store) -> APIRouter:
             ] if st["rounds_on"] else [],
         }
 
+    def purge_old_locations(con) -> None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=LOCATION_KEEP_H)).replace(microsecond=0).isoformat()
+        con.execute("DELETE FROM live_locations WHERE updated_at < ?", (cutoff,))
+
     # ---- reading ------------------------------------------------------------
     @api.get("/api/shared/{slug}/live")
     def get_live(slug: str, x_guest_token: Optional[str] = Header(None), x_edit_token: Optional[str] = Header(None)):
         with conn() as con:
+            purge_old_locations(con)
             return live_view(con, share_row(con, slug), x_guest_token, x_edit_token)
 
     # ---- organiser ------------------------------------------------------------
@@ -353,6 +386,7 @@ def build_router(get_store) -> APIRouter:
             require_live(con, row["crawl_id"])
             con.execute("UPDATE live_state SET status = 'ended', ended_at = ? WHERE crawl_id = ?",
                         (_now(), row["crawl_id"]))
+            con.execute("DELETE FROM live_locations WHERE crawl_id = ?", (row["crawl_id"],))
             touch(con, row["crawl_id"])
         return {"ok": True}
 
@@ -515,6 +549,42 @@ def build_router(get_store) -> APIRouter:
                     raise HTTPException(403, "You can only swap one of your own rounds")
             con.execute("UPDATE rounds SET participant_id = ? WHERE id = ?", (b["participant_id"], a["id"]))
             con.execute("UPDATE rounds SET participant_id = ? WHERE id = ?", (a["participant_id"], b["id"]))
+        return {"ok": True}
+
+    # ---- live location ----------------------------------------------------------
+    @api.put("/api/shared/{slug}/live/location")
+    def put_location(slug: str, req: LocationRequest, x_guest_token: Optional[str] = Header(None)):
+        """Share (or update) where I am. Only the latest point is kept."""
+        with conn() as con:
+            row = share_row(con, slug)
+            p = require_attendee(con, row, x_guest_token)
+            require_live(con, row["crawl_id"])
+            prev = con.execute("SELECT updated_at FROM live_locations WHERE crawl_id = ? AND participant_id = ?",
+                               (row["crawl_id"], p["id"])).fetchone()
+            now = datetime.now(timezone.utc).replace(microsecond=0)
+            if prev and (now - datetime.fromisoformat(prev["updated_at"])).total_seconds() < LOCATION_MIN_INTERVAL_S:
+                return {"ok": True, "stored": False}
+            con.execute(
+                """INSERT INTO live_locations (crawl_id, participant_id, lat, lon, accuracy_m, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (crawl_id, participant_id) DO UPDATE SET
+                     lat = excluded.lat, lon = excluded.lon, accuracy_m = excluded.accuracy_m,
+                     updated_at = excluded.updated_at""",
+                (row["crawl_id"], p["id"], round(req.lat, 6), round(req.lon, 6),
+                 round(req.accuracy_m) if req.accuracy_m is not None else None, now.isoformat()),
+            )
+        return {"ok": True, "stored": True}
+
+    @api.delete("/api/shared/{slug}/live/location")
+    def delete_location(slug: str, x_guest_token: Optional[str] = Header(None)):
+        """Stop sharing: my point is deleted right away. Works after the crawl too."""
+        with conn() as con:
+            row = share_row(con, slug)
+            p = me(con, row, x_guest_token)
+            if not p:
+                raise HTTPException(403, "Only people on this crawl can do that")
+            con.execute("DELETE FROM live_locations WHERE crawl_id = ? AND participant_id = ?",
+                        (row["crawl_id"], p["id"]))
         return {"ok": True}
 
     return api

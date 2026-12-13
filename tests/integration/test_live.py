@@ -178,3 +178,68 @@ def test_demo_script_makes_a_live_crawl(tmp_path):
                          env=env, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert "https://x.test/c/" in out.stdout and "?edit=" in out.stdout and out.stdout.count("?guest=") == 5
+
+
+# ------------------------------------------------------------------ live location
+def where(client, slug, headers):
+    return {l["name"]: l for l in get(client, slug, headers).get("locations", [])}
+
+
+def test_location_is_opt_in_and_only_for_people_on_the_crawl(client, live):
+    slug, host, ana, ben, cat = live
+    assert where(client, slug, ben) == {}
+    r = client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.6501234567, "lon": -79.4, "accuracy_m": 12.4}, headers=ana)
+    assert r.json() == {"ok": True, "stored": True}
+    seen = where(client, slug, ben)["Ana"]
+    assert (seen["lat"], seen["lon"], seen["accuracy_m"]) == (43.650123, -79.4, 12)
+    assert get(client, slug, ana)["sharing_location"] is True and get(client, slug, ben)["sharing_location"] is False
+    assert "Ana" in where(client, slug, host)
+    # Not on the crawl: no locations, and can't share one.
+    assert "locations" not in get(client, slug, cat) and "locations" not in get(client, slug)
+    assert client.put(f"/api/shared/{slug}/live/location", json={"lat": 1, "lon": 1}, headers=cat).status_code == 403
+    assert client.put(f"/api/shared/{slug}/live/location", json={"lat": 91, "lon": 1}, headers=ana).status_code == 422
+
+
+def test_only_the_latest_point_is_kept_and_updates_are_throttled(client, live, store):
+    import sqlite3
+    slug, host, ana, *_ = live
+    client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.65, "lon": -79.4}, headers=ana)
+    r = client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.66, "lon": -79.4}, headers=ana)
+    assert r.json()["stored"] is False  # too soon after the last one
+    con = sqlite3.connect(store.path)
+    con.execute("UPDATE live_locations SET updated_at = '2000-01-01T00:00:00+00:00'")
+    con.commit()
+    # A point older than the backstop is gone on the next read.
+    assert where(client, slug, ana) == {}
+    client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.67, "lon": -79.4}, headers=ana)
+    assert con.execute("SELECT COUNT(*), MAX(lat) FROM live_locations").fetchone() == (1, 43.67)
+    con.close()
+
+
+def test_location_deleted_on_stop_on_leave_and_at_the_end(client, live):
+    slug, host, ana, ben, _ = live
+    for who in (ana, ben):
+        client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.65, "lon": -79.4}, headers=who)
+    assert client.delete(f"/api/shared/{slug}/live/location", headers=ana).status_code == 200
+    assert set(where(client, slug, host)) == {"Ben"}
+    ben_id = next(p["id"] for p in get(client, slug, host)["people"] if p["name"] == "Ben")
+    client.put(f"/api/shared/{slug}/live/attendees/{ben_id}", json={"attending": False}, headers=host)
+    assert where(client, slug, host) == {}
+    client.put(f"/api/shared/{slug}/live/attendees/{ben_id}", json={"attending": True}, headers=host)
+    client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.65, "lon": -79.4}, headers=ana)
+    client.post(f"/api/shared/{slug}/live/end", headers=host)
+    assert where(client, slug, host) == {}
+    assert client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.65, "lon": -79.4}, headers=ana).status_code == 409
+
+
+def test_locations_do_not_leak_between_crawls(client, city, live):
+    slug, host, ana, *_ = live
+    other_slug, other_host = make_shared(client, city, "Other")
+    eve = join(client, other_slug, "Eve")
+    client.post(f"/api/shared/{other_slug}/live/start", json={}, headers=other_host)
+    client.put(f"/api/shared/{slug}/live/location", json={"lat": 43.65, "lon": -79.4}, headers=ana)
+    assert "locations" not in get(client, slug, eve)
+    assert where(client, other_slug, other_host) == {}
+    assert client.put(f"/api/shared/{slug}/live/location", json={"lat": 1, "lon": 1}, headers=eve).status_code == 403
+    assert client.delete(f"/api/shared/{slug}/live/location", headers=eve).status_code == 403
+    assert "Ana" in where(client, slug, host)

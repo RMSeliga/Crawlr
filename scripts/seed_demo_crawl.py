@@ -8,8 +8,9 @@ database the app uses, so the links work as soon as Crawlr is running:
 
 The crawl is in Toronto. If Toronto's bars are loaded, it uses four real bars close
 together on King West; otherwise it adds a small "Crawlr demo (Toronto)" city with four
-made-up bars. Four fake friends join, a few drinks are logged, rounds are dealt and one
-is bought, and the crawl is at its second stop.
+made-up bars. Four fake friends join, a few drinks are logged, rounds are dealt and the
+first stop's are bought, three friends share their location, and the crawl is at its
+second stop.
 
 It prints a host link (organiser tools + your own guest spot) and one link per fake
 guest. Open a guest link in a private window to see what friends see.
@@ -85,6 +86,10 @@ def ok(r):
 
 
 def main() -> None:
+    import logging
+
+    for noisy in ("httpx", "httpx2"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base-url", default=config.PUBLIC_BASE_URL or "http://localhost:8017",
                     help="address to print links for, e.g. your current trycloudflare.com URL")
@@ -126,6 +131,13 @@ def main() -> None:
         drink(tokens["Ana"], "shot", "Tequila")
         drink(tokens["Ben"], "beer", "Collective Arts IPA")
         ok(c.patch(f"/api/shared/{slug}/live/me", json={"hide_drinks": True}, headers={"X-Guest-Token": tokens["Dev"]}))
+
+        # Three friends share where they are: two at the bar, one still walking over.
+        here, nxt = bars[1], bars[2]
+        for name, (lat, lon) in {"Ana": (here.lat + 0.00008, here.lon), "Ben": (here.lat, here.lon - 0.0001),
+                                 "Cat": ((here.lat + nxt.lat) / 2, (here.lon + nxt.lon) / 2)}.items():
+            ok(c.put(f"/api/shared/{slug}/live/location", json={"lat": lat, "lon": lon, "accuracy_m": 15},
+                     headers={"X-Guest-Token": tokens[name]}))
 
         rounds = ok(c.get(f"/api/shared/{slug}/live", headers=host))["rounds"]
         for r in rounds:

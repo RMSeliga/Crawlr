@@ -64,3 +64,7 @@ body[data-live="ended"] .plan-only { display: none !important; }
 button.small, .small button { padding: 4px 9px; font-size: 0.8rem; }
 .start-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid #d9cdf6; }
 .count-pill:empty { display: none; }
+.person-marker { width: 28px; height: 28px; border-radius: 50%; background: #2f9e44; color: #fff; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); display: grid; place-items: center; font-weight: 800; font-size: 0.8rem; }
+.person-marker.me { background: var(--brand); }
+.person-marker.stale { background: #adb5bd; }
+.people li.stale span:first-child { color: var(--muted); }

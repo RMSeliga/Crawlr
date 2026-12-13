@@ -63,6 +63,9 @@ function renderLive() {
     $("#group-total").textContent = "";
     $("#kinds-total").textContent = status === "live" ? "Only people on the crawl can see what's happening." : "";
     $("#live-host").hidden = true;
+    $("#live-where").hidden = true;
+    stopSharing(false);
+    peopleLayer.clearLayers();
     return;
   }
   const isLive = status === "live";
@@ -152,6 +155,9 @@ function renderLive() {
   $("#kinds-total").textContent = Object.entries(live.totals.by_kind)
     .map(([k, n]) => `${KIND_LABELS[k] || k} ${n}`).join(" · ");
 
+  // ---- Where's everyone
+  renderWhere(isLive);
+
   // ---- Host
   $("#live-host").hidden = !(live.organiser && isLive);
   if (live.organiser && isLive) {
@@ -165,6 +171,95 @@ function renderLive() {
     });
   }
 }
+
+// ------------------------------------------------------------------ live location
+// Opt-in. The browser's location is read only while this page is open; we send at most one
+// update every 30 s, and only after moving about 25 m, plus a heartbeat every 2 min.
+const SEND_EVERY_MS = 30000, HEARTBEAT_MS = 120000, MIN_MOVE_M = 25, STALE_MS = 10 * 60000;
+const peopleLayer = L.layerGroup().addTo(map);
+const locKey = `crawlr.location.${slug}`;
+let watchId = null;
+let lastSent = null; // {lat, lon, t}
+
+function metres(a, b) {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+
+function ago(iso) {
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  return min < 1 ? "just now" : `${min} min ago`;
+}
+
+async function onPosition(pos) {
+  const here = { lat: pos.coords.latitude, lon: pos.coords.longitude, t: Date.now() };
+  if (lastSent) {
+    const since = here.t - lastSent.t;
+    if (since < SEND_EVERY_MS) return;
+    if (since < HEARTBEAT_MS && metres(lastSent, here) < MIN_MOVE_M) return;
+  }
+  lastSent = here;
+  try {
+    await api(liveUrl("/location"), { method: "PUT", body: { lat: here.lat, lon: here.lon, accuracy_m: pos.coords.accuracy } });
+  } catch (e) { if (e.status === 409 || e.status === 403) stopSharing(false); }
+}
+
+function startSharing() {
+  if (!navigator.geolocation) { setStatus("This browser can't share its location.", "error"); return false; }
+  if (watchId != null) return true;
+  lastSent = null;
+  watchId = navigator.geolocation.watchPosition(onPosition, (err) => {
+    setStatus(err.code === 1 ? "Location is blocked for this site. Allow it in your browser settings to share." : "Couldn't get your location.", "error");
+    stopSharing(true);
+  }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+  localStorage.setItem(locKey, "on");
+  return true;
+}
+
+async function stopSharing(tellServer = true) {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  lastSent = null;
+  localStorage.removeItem(locKey);
+  if (tellServer) {
+    try { await api(liveUrl("/location"), { method: "DELETE" }); } catch (_) {}
+    refreshLive();
+  }
+}
+
+function renderWhere(isLive) {
+  $("#live-where").hidden = !isLive;
+  if (!isLive) { stopSharing(false); peopleLayer.clearLayers(); return; }
+  const canShare = !!live.me;
+  $("#share-location").disabled = !canShare;
+  // Keep sharing across reloads while it's on in this browser.
+  if (canShare && localStorage.getItem(locKey) === "on" && watchId == null) startSharing();
+  $("#share-location").checked = watchId != null;
+  const list = [...live.locations].sort((a, b) => (b.me - a.me) || a.name.localeCompare(b.name));
+  $("#where-list").innerHTML = list.length
+    ? list.map((l) => {
+      const stale = Date.now() - new Date(l.at).getTime() > STALE_MS;
+      return `<li class="${stale ? "stale" : ""}"><span>${esc(l.name)}${l.me ? " (you)" : ""}</span>
+        <span class="muted small">${ago(l.at)}</span><button class="ghost small find" data-id="${l.id}">Show</button></li>`;
+    }).join("")
+    : '<li class="muted small">Nobody is sharing right now.</li>';
+  $("#where-list").querySelectorAll(".find").forEach((b) => {
+    const l = list.find((x) => String(x.id) === b.dataset.id);
+    b.onclick = () => map.setView([l.lat, l.lon], 17);
+  });
+  peopleLayer.clearLayers();
+  for (const l of list) {
+    const stale = Date.now() - new Date(l.at).getTime() > STALE_MS;
+    const icon = L.divIcon({ className: "", html: `<div class="person-marker ${l.me ? "me" : ""} ${stale ? "stale" : ""}">${esc((l.name || "?")[0].toUpperCase())}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
+    L.marker([l.lat, l.lon], { icon, zIndexOffset: 2000 }).bindPopup(`<b>${esc(l.name)}</b><br><span class="small">${ago(l.at)}</span>`).addTo(peopleLayer);
+  }
+}
+
+$("#share-location").addEventListener("change", (e) => {
+  if (e.target.checked) { if (!startSharing()) e.target.checked = false; }
+  else stopSharing(true);
+});
 
 // ------------------------------------------------------------------ actions
 $("#start-crawl").addEventListener("click", async () => {
