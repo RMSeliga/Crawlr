@@ -13,10 +13,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pytest:
-    name: pytest
+  # The two suites run as separate jobs, side by side, so each one shows up
+  # as its own check on a pull request.
+  test:
+    name: ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Unit tests: everything under tests/ except tests/integration.
+          - suite: unit
+            args: tests --ignore=tests/integration
+          # Integration tests: the HTTP API end to end, on a temp database,
+          # with outside services faked.
+          - suite: integration
+            args: tests/integration
     steps:
       - uses: actions/checkout@v5
 
@@ -31,5 +44,5 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Run tests
-        run: python -m pytest -q tests
+      - name: Run ${{ matrix.suite }} tests
+        run: python -m pytest -q ${{ matrix.args }}
