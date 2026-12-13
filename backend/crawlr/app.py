@@ -12,10 +12,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, planner
+from . import config, planner, transit
 from .geo import bbox_area_km2
-from .geocode import GeocodeError, search_cities
-from .models import Bar, City, Crawl, Prefs, Route, Suggestion
+from .geocode import GeocodeError, search_address, search_cities
+from .models import Bar, City, Crawl, Place, Prefs, Route, Stop, Suggestion, SwapOption
 from .providers import BarProviderError, get_provider
 from .routing import get_router
 from .store import Store
@@ -137,12 +137,59 @@ class SuggestRequest(BaseModel):
     prefs: Prefs
 
 
-@app.post("/api/suggest", response_model=list[Suggestion])
-def suggest(req: SuggestRequest):
-    city = store.get_city(req.city_id)
+def _city_or_404(city_id: str) -> City:
+    city = store.get_city(city_id)
     if not city:
         raise HTTPException(404, "City not loaded")
-    return planner.suggest_crawls(_bars(city), req.prefs)
+    return city
+
+
+def _end_points(city: City, prefs: Prefs) -> list[Place] | None:
+    """Resolve "end near a subway station" to the city's stations."""
+    if prefs.end and prefs.end.kind == "subway":
+        stations = transit.stations_for_city(city.id, city.bbox)
+        if not stations:
+            raise HTTPException(404, "No subway stations found for this city, so the crawl can't end at one.")
+        return stations
+    return None
+
+
+@app.post("/api/suggest", response_model=list[Suggestion])
+def suggest(req: SuggestRequest):
+    city = _city_or_404(req.city_id)
+    return planner.suggest_crawls(_bars(city), req.prefs, end_points=_end_points(city, req.prefs))
+
+
+class SwapRequest(BaseModel):
+    city_id: str
+    stops: list[Stop]
+    index: int
+    prefs: Prefs
+
+
+@app.post("/api/swaps", response_model=list[SwapOption])
+def swaps(req: SwapRequest):
+    """Bars that could replace stop `index`, best match first (see planner.suggest_swaps)."""
+    city = _city_or_404(req.city_id)
+    if not 0 <= req.index < len(req.stops):
+        raise HTTPException(400, "index is not a stop of this crawl")
+    return planner.suggest_swaps(req.stops, req.index, _bars(city), req.prefs, end_points=_end_points(city, req.prefs))
+
+
+@app.get("/api/cities/{city_id}/stations", response_model=list[Place])
+def city_stations(city_id: str):
+    city = _city_or_404(city_id)
+    return transit.stations_for_city(city.id, city.bbox)
+
+
+@app.get("/api/cities/{city_id}/geocode")
+def city_geocode(city_id: str, q: str):
+    """Find an address or place inside a loaded city (for "end near an address")."""
+    city = _city_or_404(city_id)
+    try:
+        return search_address(q, city.bbox)
+    except GeocodeError as exc:
+        raise HTTPException(502, str(exc))
 
 
 class RouteRequest(BaseModel):
