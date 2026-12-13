@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, planner, transit
+from . import config, planner, sharing, transit
 from .geo import bbox_area_km2
 from .geocode import GeocodeError, search_address, search_cities
 from .models import Bar, City, Crawl, Place, Prefs, Route, Stop, Suggestion, SwapOption
@@ -215,6 +215,10 @@ def get_crawl(crawl_id: str):
     if not crawl:
         raise HTTPException(404, "Crawl not found")
     return crawl
+
+
+# --------------------------------------------------------------------------- sharing
+app.include_router(sharing.build_router(lambda: store, lambda: router))
 
 
 # --------------------------------------------------------------------------- frontend

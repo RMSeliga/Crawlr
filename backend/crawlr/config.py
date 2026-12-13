@@ -24,6 +24,10 @@ CITY_REFRESH_DAYS = int(os.environ.get("CRAWLR_CITY_REFRESH_DAYS", "7"))
 # Refuse to load areas bigger than this (a country or province by mistake).
 MAX_CITY_AREA_KM2 = float(os.environ.get("CRAWLR_MAX_CITY_AREA_KM2", "3000"))
 
+# Public address of this app, used in shared links and link previews, e.g.
+# "https://crawlr.example.com". Empty = use the address the request came in on.
+PUBLIC_BASE_URL = os.environ.get("CRAWLR_PUBLIC_BASE_URL", "").rstrip("/")
+
 # Identifies us to the free OSM-based services, as their usage policies ask.
 USER_AGENT = os.environ.get("CRAWLR_USER_AGENT", "Crawlr/0.1 (personal bar crawl planner, development)")
 
