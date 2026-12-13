@@ -80,6 +80,13 @@ def test_crawl_round_trip(client, city):
     assert [s["bar_id"] for s in fetched["stops"]] == ["g0-0", "g0-1", "g0-2"]
 
 
+def test_saving_always_creates_a_new_crawl(client, city):
+    first = client.post("/api/crawls", json={"title": "Friday", "city": CITY.id}).json()
+    again = client.post("/api/crawls", json={"id": first["id"], "title": "Other", "city": CITY.id}).json()
+    assert again["id"] != first["id"]
+    assert client.get(f"/api/crawls/{first['id']}").json()["title"] == "Friday"
+
+
 def test_missing_crawl_is_404(client):
     assert client.get("/api/crawls/does-not-exist").status_code == 404
 

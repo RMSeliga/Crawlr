@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -214,13 +214,18 @@ def route(req: RouteRequest):
 # --------------------------------------------------------------------------- crawls
 @app.post("/api/crawls", response_model=Crawl)
 def save_crawl(crawl: Crawl):
-    return store.save_crawl(crawl)
+    """Always saves a new crawl with a fresh id. An id sent by the client is ignored, so
+    nobody can overwrite someone else's crawl by posting its id. Shared crawls change
+    through PUT /api/crawls/{id} with the organiser's edit token."""
+    return store.save_crawl(crawl.model_copy(update={"id": None, "created_at": None}))
 
 
 @app.get("/api/crawls/{crawl_id}", response_model=Crawl)
-def get_crawl(crawl_id: str):
+def get_crawl(crawl_id: str, x_edit_token: Optional[str] = Header(None)):
+    """A shared crawl is only readable here with its edit token; friends read it through
+    the share link instead. Without the token it looks like it doesn't exist."""
     crawl = store.get_crawl(crawl_id)
-    if not crawl:
+    if not crawl or not sharing.can_read_crawl(store.path, crawl_id, x_edit_token):
         raise HTTPException(404, "Crawl not found")
     return crawl
 

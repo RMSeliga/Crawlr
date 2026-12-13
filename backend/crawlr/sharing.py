@@ -157,6 +157,21 @@ class ShareStore:
             con.close()
 
 
+def new_slug() -> str:
+    """The public link id: 128 random bits, so links can't be guessed or enumerated."""
+    return secrets.token_urlsafe(16)
+
+
+def can_read_crawl(db_path: Path, crawl_id: str, edit_token: str | None) -> bool:
+    """Whether the builder may read a crawl by id. A crawl that has a share link is the
+    organiser's: it needs the edit token. Friends go through the share link instead."""
+    with ShareStore(db_path).conn() as con:
+        row = con.execute("SELECT edit_token_hash FROM shares WHERE crawl_id = ?", (crawl_id,)).fetchone()
+    if not row:
+        return True
+    return bool(edit_token) and secrets.compare_digest(_hash(edit_token), row["edit_token_hash"])
+
+
 # --------------------------------------------------------------------------- schedule
 def reschedule(crawl: Crawl, walking_router) -> Crawl:
     """Recompute walking legs and arrive/leave times after stops change.
@@ -358,8 +373,11 @@ def build_router(get_store, get_router) -> APIRouter:
             "SELECT * FROM suggestions WHERE crawl_id = ? AND status = 'open' ORDER BY id", (crawl_id,)
         ).fetchall()
         show_people = bool(row["show_attendees"]) or organiser
+        crawl_out = crawl.model_dump()
+        if not organiser:
+            crawl_out["id"] = None  # friends only need the link; the id is the organiser's handle
         return {
-            "crawl": crawl.model_dump(),
+            "crawl": crawl_out,
             "settings": ShareSettings(
                 voting_mode=row["voting_mode"], allow_suggestions=bool(row["allow_suggestions"]),
                 show_attendees=bool(row["show_attendees"]),
@@ -404,7 +422,7 @@ def build_router(get_store, get_router) -> APIRouter:
             con.execute(
                 """INSERT INTO shares (crawl_id, slug, edit_token_hash, voting_mode, allow_suggestions,
                    show_attendees, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (crawl_id, secrets.token_urlsafe(7), _hash(token), settings.voting_mode,
+                (crawl_id, new_slug(), _hash(token), settings.voting_mode,
                  int(settings.allow_suggestions), int(settings.show_attendees), now, now),
             )
             row = share_row(con, crawl_id=crawl_id)
@@ -422,7 +440,7 @@ def build_router(get_store, get_router) -> APIRouter:
                     con.execute(f"UPDATE shares SET {field} = ? WHERE crawl_id = ?",
                                 (int(value) if isinstance(value, bool) else value, crawl_id))
             if patch.rotate_link:
-                con.execute("UPDATE shares SET slug = ? WHERE crawl_id = ?", (secrets.token_urlsafe(7), crawl_id))
+                con.execute("UPDATE shares SET slug = ? WHERE crawl_id = ?", (new_slug(), crawl_id))
             touch(con, crawl_id)
             row = share_row(con, crawl_id=crawl_id)
             apply_democracy(con, row)  # switching to democratic acts on votes already cast

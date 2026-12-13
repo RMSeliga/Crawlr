@@ -363,7 +363,7 @@ async function saveCrawl() {
     const body = crawlForApi();
     let share = state.share;
     if (share) {
-      const latest = await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`);
+      const latest = await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`, { headers: { "X-Edit-Token": share.edit_token } });
       const ids = (stops) => stops.map((s) => s.bar_id).join(",");
       if (state.serverStops != null && ids(latest.stops) !== state.serverStops
           && !confirm("Friends' votes changed this crawl's stops since you opened it. Save your version over theirs?")) return;
@@ -779,23 +779,23 @@ async function init() {
   // 1) A shared/saved crawl in the URL wins.
   const crawlId = new URLSearchParams(location.search).get("crawl");
   let saved = null;
-  if (crawlId) {
-    try { saved = await api(`/api/crawls/${encodeURIComponent(crawlId)}`); }
-    catch (e) { setStatus(`Could not open that crawl: ${e.message}`, "error"); }
-  }
   let share = null;
   try { share = JSON.parse(localStorage.getItem(LS_SHARE) || "null"); } catch (_) {}
   if (crawlId) {
     // Opened from a shared page's "Edit in builder": edit that crawl in place if we organise it.
+    // A shared crawl can only be read here with its edit token.
     const slug = new URLSearchParams(location.search).get("share");
     const token = slug && localStorage.getItem(`crawlr.edit.${slug}`);
     if (token) share = { crawl_id: crawlId, slug, edit_token: token };
     else if (share?.crawl_id !== crawlId) share = null; // someone else's crawl: saving makes your own copy
+    const headers = share?.crawl_id === crawlId ? { "X-Edit-Token": share.edit_token } : {};
+    try { saved = await api(`/api/crawls/${encodeURIComponent(crawlId)}`, { headers }); }
+    catch (e) { setStatus(`Could not open that crawl: ${e.message}`, "error"); }
   }
   state.share = share;
   if (share && !saved) {
     // A shared crawl can change through friends' votes: start from the server's copy.
-    try { saved = await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`); } catch (_) {}
+    try { saved = await api(`/api/crawls/${encodeURIComponent(share.crawl_id)}`, { headers: { "X-Edit-Token": share.edit_token } }); } catch (_) {}
   }
   if (share && saved?.id === share.crawl_id) state.serverStops = (saved.stops || []).map((s) => s.bar_id).join(",");
   if (!saved) {
