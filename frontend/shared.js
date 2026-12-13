@@ -12,6 +12,12 @@ if (params.get("edit")) {
   params.delete("edit");
   history.replaceState(null, "", location.pathname + (params.toString() ? `?${params}` : ""));
 }
+// A guest link from the demo script (or a friend moving phones) can carry ?guest=…; same idea.
+if (params.get("guest")) {
+  localStorage.setItem(`crawlr.guest.${slug}`, params.get("guest"));
+  params.delete("guest");
+  history.replaceState(null, "", location.pathname + (params.toString() ? `?${params}` : ""));
+}
 const editToken = () => localStorage.getItem(`crawlr.edit.${slug}`);
 const guestToken = () => localStorage.getItem(`crawlr.guest.${slug}`);
 
