@@ -504,6 +504,11 @@ def build_router(get_store, get_router) -> APIRouter:
                     "VALUES (?, ?, ?, ?, ?)",
                     (row["crawl_id"], name, _hash(token), req.rsvp, _now()),
                 )
+            pid = me["id"] if me else con.execute(
+                "SELECT id FROM participants WHERE guest_token_hash = ?", (_hash(token),)).fetchone()[0]
+            from .live import on_rsvp
+
+            on_rsvp(con, row["crawl_id"], pid, req.rsvp)  # "I'm in" during a live crawl joins it
             touch(con, row["crawl_id"])
             changes = apply_democracy(con, row)  # an RSVP changes how many votes are a majority
         return {"guest_token": token, "changes": changes}
