@@ -32,3 +32,39 @@ button.danger { color: var(--danger); }
 .shared-panel .card .row { justify-content: space-between; }
 details summary { cursor: pointer; font-weight: 600; }
 details[open] summary { margin-bottom: 8px; }
+
+/* ---- live crawl (live.js) ---- */
+body[data-live="live"].live-inside .plan-only,
+body[data-live="ended"] .plan-only { display: none !important; }
+.live-banner { display: inline-flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 0.9rem; }
+.live-banner.live { background: #fde8ea; color: var(--danger); }
+.live-banner.ended { background: var(--bg); color: var(--muted); }
+.live-banner .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--danger); animation: pulse 1.4s infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+.now-card { background: #1b1530; color: #fff; border-color: #1b1530; }
+.now-card .muted { color: #c9c3dc; }
+.now-label { text-transform: uppercase; font-size: 0.72rem; letter-spacing: 0.08em; color: var(--accent); font-weight: 700; }
+.now-name { font-size: 1.3rem; font-weight: 800; margin: 2px 0; }
+.now-card .next { margin-top: 8px; font-size: 0.92rem; }
+.now-card .stop-nav { margin-top: 10px; justify-content: space-between; }
+.now-card button.ghost { color: #fff; border-color: #4a416a; }
+.count-pill { display: inline-block; min-width: 1.6em; padding: 1px 8px; border-radius: 999px; background: var(--bg); font-size: 0.8rem; font-weight: 700; text-align: center; color: var(--ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.chip { border: 1px solid var(--line); background: var(--bg); border-radius: 999px; padding: 6px 11px; cursor: pointer; font-size: 0.88rem; }
+.chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+#drink-form input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.drink-list, .people, .rounds { list-style: none; padding: 0; margin: 8px 0 0; }
+.drink-list li, .people li, .rounds li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.drink-list li:first-child, .people li:first-child, .rounds li:first-child { border-top: 0; }
+.people li.me span:first-child { font-weight: 700; }
+.people li span:first-child { flex: 1; }
+.rounds li.mine b { color: var(--brand); }
+.rounds li.here { background: #fff8ec; margin: 0 -6px; padding: 6px; border-radius: 8px; }
+.rounds li.bought { opacity: 0.55; }
+button.small, .small button { padding: 4px 9px; font-size: 0.8rem; }
+.start-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid #d9cdf6; }
+.count-pill:empty { display: none; }
+.person-marker { width: 28px; height: 28px; border-radius: 50%; background: #2f9e44; color: #fff; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); display: grid; place-items: center; font-weight: 800; font-size: 0.8rem; }
+.person-marker.me { background: var(--brand); }
+.person-marker.stale { background: #adb5bd; }
+.people li.stale span:first-child { color: var(--muted); }

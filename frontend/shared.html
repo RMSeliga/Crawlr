@@ -24,6 +24,54 @@
         <h1 id="title"></h1>
         <p id="summary" class="muted"></p>
 
+        <!-- Live crawl (live.js). Shown once the organiser starts the crawl. -->
+        <section id="live" class="live" hidden>
+          <div id="live-banner" class="live-banner"></div>
+
+          <div id="live-now" class="box now-card"></div>
+
+          <div id="live-drinks" class="box">
+            <h3>My drinks <span id="my-count" class="count-pill"></span></h3>
+            <div id="drink-kinds" class="chips"></div>
+            <form id="drink-form" class="row" autocomplete="off">
+              <input id="drink-name" maxlength="60" placeholder="What is it? (optional, e.g. Guinness)" aria-label="Drink name">
+              <button id="drink-add" class="primary" type="submit">+ Drink</button>
+            </form>
+            <ul id="my-drinks" class="drink-list"></ul>
+            <label class="check small"><input id="hide-drinks" type="checkbox"> Hide my count from the group</label>
+          </div>
+
+          <div id="live-rounds" class="box">
+            <h3>Rounds</h3>
+            <p id="rounds-next" class="muted small"></p>
+            <ol id="rounds" class="rounds"></ol>
+          </div>
+
+          <div class="box">
+            <h3>The group <span id="group-total" class="count-pill"></span></h3>
+            <ul id="people" class="people"></ul>
+            <p id="kinds-total" class="muted small"></p>
+          </div>
+
+          <div id="live-where" class="box">
+            <h3>Where's everyone</h3>
+            <label class="check"><input id="share-location" type="checkbox"> Share my location with the group</label>
+            <p class="muted small">Off unless you turn it on. Only people on this crawl see it, only while this page is open,
+              and only your latest spot is kept. It's deleted when you turn this off or the crawl ends.</p>
+            <ul id="where-list" class="people"></ul>
+          </div>
+
+          <div id="live-host" class="box organiser" hidden>
+            <h3>Host controls</h3>
+            <label class="check"><input id="rounds-on" type="checkbox"> Deal rounds</label>
+            <div class="row wrap">
+              <button id="reshuffle" class="ghost">Reshuffle rounds</button>
+              <button id="end-crawl" class="ghost danger">End crawl</button>
+            </div>
+            <div id="host-others"></div>
+          </div>
+        </section>
+
         <!-- Organiser tools -->
         <div id="organiser" class="box organiser" hidden>
           <h3>You're the organiser</h3>
@@ -40,10 +88,15 @@
             <a id="edit-in-builder" class="button ghost" href="/">Edit in builder</a>
             <button id="rotate-link" class="ghost danger">Turn off this link</button>
           </div>
+          <div id="start-box" class="start-box" hidden>
+            <label class="check"><input id="start-rounds" type="checkbox" checked> Deal rounds when we start</label>
+            <button id="start-crawl" class="primary">Start the crawl</button>
+            <p class="muted small">Starting locks in everyone who said "I'm in" and opens the live view for drinks and rounds.</p>
+          </div>
         </div>
 
         <!-- RSVP -->
-        <div class="box">
+        <div class="box" id="rsvp-box">
           <h3 id="rsvp-heading">Are you in?</h3>
           <form id="rsvp-form" class="rsvp-form" autocomplete="off">
             <input id="rsvp-name" maxlength="30" placeholder="Your name" aria-label="Your name" required>
@@ -57,11 +110,11 @@
           <ul id="attendees" class="attendees"></ul>
         </div>
 
-        <h3>The route</h3>
-        <p id="vote-help" class="muted small"></p>
-        <ol id="stops" class="stops"></ol>
+        <h3 class="plan-only">The route</h3>
+        <p id="vote-help" class="muted small plan-only"></p>
+        <ol id="stops" class="stops plan-only"></ol>
 
-        <div id="suggest-section" hidden>
+        <div id="suggest-section" class="plan-only" hidden>
           <h3>Suggested bars</h3>
           <div id="suggestions"></div>
           <details id="suggest-box" class="box">
@@ -83,5 +136,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script src="/static/shared.js"></script>
+  <script src="/static/live.js"></script>
 </body>
 </html>
