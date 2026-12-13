@@ -1,4 +1,5 @@
-"""The crawl while it happens: start and end, the drink log, rounds and live location.
+"""The crawl while it happens: start and end, the drink log, rounds, live location and
+the organiser's bonuses (custom trackers that stay hidden until revealed).
 
 The organiser starts a shared crawl. That locks the attendee list (everyone who said
 "I'm in"; the organiser can still add or drop people) and builds the round order.
@@ -33,6 +34,8 @@ MAX_DRINKS_PER_PERSON = 200
 ROUND_MIN = 30  # about one round per 30 minutes of a stop's stay
 LOCATION_MIN_INTERVAL_S = 10  # updates closer together than this are ignored
 LOCATION_KEEP_H = 12  # backstop: any point older than this is deleted
+MAX_BONUSES = 30
+MAX_COUNTER_PER_PERSON = 100
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_state (
@@ -68,6 +71,29 @@ CREATE TABLE IF NOT EXISTS rounds (
     bought INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS rounds_crawl ON rounds(crawl_id);
+-- Bonuses: the organiser's custom trackers. Guests only see one once it is revealed:
+-- reveal = 'start' (when the crawl starts), 'stop' (when the crawl reaches stop_bar_id)
+-- or 'manual' (when the organiser says so). revealed = 1 reveals it early in any mode.
+CREATE TABLE IF NOT EXISTS bonuses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    crawl_id TEXT NOT NULL REFERENCES shares(crawl_id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,               -- 'counter' (tap +1 as often as it happens) or 'challenge' (once each)
+    points INTEGER NOT NULL DEFAULT 1,
+    stop_bar_id TEXT,                 -- only counts at this stop, and reveals there with reveal='stop'
+    reveal TEXT NOT NULL DEFAULT 'start',
+    revealed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bonuses_crawl ON bonuses(crawl_id);
+CREATE TABLE IF NOT EXISTS bonus_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bonus_id INTEGER NOT NULL REFERENCES bonuses(id) ON DELETE CASCADE,
+    crawl_id TEXT NOT NULL REFERENCES shares(crawl_id) ON DELETE CASCADE,
+    participant_id INTEGER NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bonus_entries_crawl ON bonus_entries(crawl_id);
 -- Live location: opt-in, only the latest point per person (no trail), deleted when the
 -- person stops sharing, leaves the crawl or the crawl ends, and after LOCATION_KEEP_H at most.
 CREATE TABLE IF NOT EXISTS live_locations (
@@ -115,6 +141,20 @@ class BoughtRequest(BaseModel):
 
 class SwapRequest(BaseModel):
     with_round_id: int
+
+
+class BonusRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    kind: Literal["counter", "challenge"] = "challenge"
+    points: int = Field(default=1, ge=0, le=100)
+    stop_bar_id: Optional[str] = None
+    reveal: Literal["start", "stop", "manual"] = "start"
+
+
+class BonusPatch(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    points: Optional[int] = Field(default=None, ge=0, le=100)
+    revealed: Optional[bool] = None
 
 
 class LocationRequest(BaseModel):
@@ -268,6 +308,9 @@ def build_router(get_store) -> APIRouter:
         p = me(con, row, guest_token)
         base = {"status": st["status"] if st else "planned", "organiser": organiser}
         if not st:
+            if organiser:  # the organiser can set bonuses up before the crawl starts
+                crawl = load_crawl(con, crawl_id)
+                return {**base, **bonus_view(con, crawl_id, crawl, None, None, organiser=True, names={})}
             return base
         attending = bool(p and p["attending"])
         if not (organiser or attending):
@@ -333,6 +376,7 @@ def build_router(get_store) -> APIRouter:
                  "lat": l["lat"], "lon": l["lon"], "accuracy_m": l["accuracy_m"], "at": l["updated_at"]}
                 for l in locations if l["participant_id"] in names
             ],
+            **bonus_view(con, crawl_id, crawl, st, my_id, organiser, names),
             "rounds": [
                 {"id": r["id"], "seq": r["seq"], "stop_bar_id": r["stop_bar_id"],
                  "buyer_id": r["participant_id"], "buyer": names.get(r["participant_id"]),
@@ -340,6 +384,57 @@ def build_router(get_store) -> APIRouter:
                 for r in rounds
             ] if st["rounds_on"] else [],
         }
+
+    # ---- bonuses ------------------------------------------------------------
+    def is_revealed(b, st, crawl: Crawl) -> bool:
+        if b["revealed"]:
+            return True
+        if not st:
+            return False
+        if b["reveal"] == "start":
+            return True
+        if b["reveal"] == "stop":
+            ids = [s.bar_id for s in crawl.stops]
+            return b["stop_bar_id"] in ids and ids.index(b["stop_bar_id"]) <= st["current_stop"]
+        return False
+
+    def bonus_view(con, crawl_id, crawl, st, my_id, organiser, names) -> dict:
+        rows = con.execute("SELECT * FROM bonuses WHERE crawl_id = ? ORDER BY id", (crawl_id,)).fetchall()
+        counts: dict[int, dict[int, int]] = {}
+        for e in con.execute(
+            "SELECT bonus_id, participant_id, COUNT(*) AS n FROM bonus_entries WHERE crawl_id = ? "
+            "GROUP BY bonus_id, participant_id", (crawl_id,)
+        ):
+            counts.setdefault(e["bonus_id"], {})[e["participant_id"]] = e["n"]
+        out, points = [], {}
+        for b in rows:
+            shown = is_revealed(b, st, crawl)
+            per = {pid: n for pid, n in counts.get(b["id"], {}).items() if pid in names}
+            if shown:
+                for pid, n in per.items():
+                    points[pid] = points.get(pid, 0) + n * b["points"]
+            if not (shown or organiser):
+                continue  # guests don't learn that a hidden bonus exists
+            out.append({
+                "id": b["id"], "title": b["title"], "kind": b["kind"], "points": b["points"],
+                "stop_bar_id": b["stop_bar_id"], "reveal": b["reveal"], "revealed": shown,
+                "mine": per.get(my_id, 0) if my_id else 0,
+                "by": sorted(({"id": pid, "name": names[pid], "count": n} for pid, n in per.items()), key=lambda x: -x["count"]),
+            })
+        board = sorted(({"name": names[pid], "points": pts} for pid, pts in points.items()),
+                       key=lambda x: (-x["points"], x["name"].lower()))
+        return {"bonuses": out, "bonus_board": board}
+
+    def own_bonus(con, row, bonus_id: int):
+        b = con.execute("SELECT * FROM bonuses WHERE id = ? AND crawl_id = ?", (bonus_id, row["crawl_id"])).fetchone()
+        if not b:
+            raise HTTPException(404, "Bonus not found")
+        return b
+
+    def not_ended(con, crawl_id: str) -> None:
+        st = state(con, crawl_id)
+        if st and st["status"] == "ended":
+            raise HTTPException(409, "The crawl has ended")
 
     def purge_old_locations(con) -> None:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=LOCATION_KEEP_H)).replace(microsecond=0).isoformat()
@@ -549,6 +644,94 @@ def build_router(get_store) -> APIRouter:
                     raise HTTPException(403, "You can only swap one of your own rounds")
             con.execute("UPDATE rounds SET participant_id = ? WHERE id = ?", (b["participant_id"], a["id"]))
             con.execute("UPDATE rounds SET participant_id = ? WHERE id = ?", (a["participant_id"], b["id"]))
+        return {"ok": True}
+
+    # ---- bonuses: organiser ------------------------------------------------------
+    @api.post("/api/shared/{slug}/live/bonuses")
+    def create_bonus(slug: str, req: BonusRequest, x_edit_token: Optional[str] = Header(None)):
+        with conn() as con:
+            row = share_row(con, slug)
+            require_organiser(row, x_edit_token)
+            not_ended(con, row["crawl_id"])
+            crawl = load_crawl(con, row["crawl_id"])
+            if req.stop_bar_id is not None and req.stop_bar_id not in [s.bar_id for s in crawl.stops]:
+                raise HTTPException(400, "That bar isn't on this crawl")
+            if req.reveal == "stop" and not req.stop_bar_id:
+                raise HTTPException(400, "Pick the stop where this bonus appears")
+            n = con.execute("SELECT COUNT(*) FROM bonuses WHERE crawl_id = ?", (row["crawl_id"],)).fetchone()[0]
+            if n >= MAX_BONUSES:
+                raise HTTPException(429, "That's plenty of bonuses for one crawl")
+            cur = con.execute(
+                "INSERT INTO bonuses (crawl_id, title, kind, points, stop_bar_id, reveal, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (row["crawl_id"], " ".join(req.title.split()), req.kind, req.points, req.stop_bar_id, req.reveal, _now()),
+            )
+        return {"id": cur.lastrowid}
+
+    @api.patch("/api/shared/{slug}/live/bonuses/{bonus_id}")
+    def patch_bonus(slug: str, bonus_id: int, req: BonusPatch, x_edit_token: Optional[str] = Header(None)):
+        with conn() as con:
+            row = share_row(con, slug)
+            require_organiser(row, x_edit_token)
+            not_ended(con, row["crawl_id"])
+            own_bonus(con, row, bonus_id)
+            if req.title is not None:
+                con.execute("UPDATE bonuses SET title = ? WHERE id = ?", (" ".join(req.title.split()), bonus_id))
+            if req.points is not None:
+                con.execute("UPDATE bonuses SET points = ? WHERE id = ?", (req.points, bonus_id))
+            if req.revealed is not None:
+                con.execute("UPDATE bonuses SET revealed = ? WHERE id = ?", (int(req.revealed), bonus_id))
+        return {"ok": True}
+
+    @api.delete("/api/shared/{slug}/live/bonuses/{bonus_id}")
+    def delete_bonus(slug: str, bonus_id: int, x_edit_token: Optional[str] = Header(None)):
+        with conn() as con:
+            row = share_row(con, slug)
+            require_organiser(row, x_edit_token)
+            not_ended(con, row["crawl_id"])
+            own_bonus(con, row, bonus_id)
+            con.execute("DELETE FROM bonuses WHERE id = ?", (bonus_id,))
+        return {"ok": True}
+
+    # ---- bonuses: everyone on the crawl ----------------------------------------
+    @api.post("/api/shared/{slug}/live/bonuses/{bonus_id}/entries")
+    def add_entry(slug: str, bonus_id: int, x_guest_token: Optional[str] = Header(None)):
+        """+1 on a counter, or tick a challenge (once each). Self-reported."""
+        with conn() as con:
+            row = share_row(con, slug)
+            p = require_attendee(con, row, x_guest_token)
+            st = require_live(con, row["crawl_id"])
+            b = own_bonus(con, row, bonus_id)
+            if not is_revealed(b, st, load_crawl(con, row["crawl_id"])):
+                raise HTTPException(404, "Bonus not found")  # hidden ones don't exist yet, as far as guests know
+            n = con.execute("SELECT COUNT(*) FROM bonus_entries WHERE bonus_id = ? AND participant_id = ?",
+                            (bonus_id, p["id"])).fetchone()[0]
+            if b["kind"] == "challenge" and n:
+                raise HTTPException(409, "You've already done this one")
+            if n >= MAX_COUNTER_PER_PERSON:
+                raise HTTPException(429, "That's the most this counter goes")
+            con.execute("INSERT INTO bonus_entries (bonus_id, crawl_id, participant_id, created_at) VALUES (?, ?, ?, ?)",
+                        (bonus_id, row["crawl_id"], p["id"], _now()))
+        return {"ok": True}
+
+    @api.delete("/api/shared/{slug}/live/bonuses/{bonus_id}/entries/last")
+    def undo_entry(slug: str, bonus_id: int, participant_id: Optional[int] = None,
+                   x_guest_token: Optional[str] = Header(None), x_edit_token: Optional[str] = Header(None)):
+        """Undo the latest entry: a guest undoes their own; the organiser can undo anyone's."""
+        with conn() as con:
+            row = share_row(con, slug)
+            require_live(con, row["crawl_id"])
+            own_bonus(con, row, bonus_id)
+            if is_organiser(row, x_edit_token) and participant_id is not None:
+                pid = participant_id
+            else:
+                pid = require_attendee(con, row, x_guest_token)["id"]
+            e = con.execute(
+                "SELECT id FROM bonus_entries WHERE bonus_id = ? AND crawl_id = ? AND participant_id = ? ORDER BY id DESC LIMIT 1",
+                (bonus_id, row["crawl_id"], pid),
+            ).fetchone()
+            if not e:
+                raise HTTPException(404, "Nothing to undo")
+            con.execute("DELETE FROM bonus_entries WHERE id = ?", (e["id"],))
         return {"ok": True}
 
     # ---- live location ----------------------------------------------------------

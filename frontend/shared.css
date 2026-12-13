@@ -68,3 +68,16 @@ button.small, .small button { padding: 4px 9px; font-size: 0.8rem; }
 .person-marker.me { background: var(--brand); }
 .person-marker.stale { background: #adb5bd; }
 .people li.stale span:first-child { color: var(--muted); }
+.bonuses summary { font-size: 1.05rem; }
+.bonus-list { list-style: none; padding: 0; margin: 8px 0 0; }
+.bonus-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); }
+.bonus-list li:first-child { border-top: 0; }
+.bonus-list .done { color: #2f9e44; font-weight: 700; font-size: 0.85rem; }
+.tag { font-size: 0.72rem; padding: 1px 7px; border-radius: 999px; background: #e9e4f5; color: var(--muted); font-weight: 700; }
+.tag.on { background: #e6f6ea; color: #2f9e44; }
+.bonus-form { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #d9cdf6; }
+.bonus-form input { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.bonus-form .row .field { flex: 1; }
+.board { padding-left: 20px; margin: 4px 0 0; }
+.board li { display: flex; justify-content: space-between; padding: 3px 0; }
+#bonus-board h4 { margin: 12px 0 0; }

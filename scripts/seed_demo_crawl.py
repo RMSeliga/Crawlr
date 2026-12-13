@@ -9,8 +9,8 @@ database the app uses, so the links work as soon as Crawlr is running:
 The crawl is in Toronto. If Toronto's bars are loaded, it uses four real bars close
 together on King West; otherwise it adds a small "Crawlr demo (Toronto)" city with four
 made-up bars. Four fake friends join, a few drinks are logged, rounds are dealt and the
-first stop's are bought, three friends share their location, and the crawl is at its
-second stop.
+first stop's are bought, three friends share their location, a few bonuses are set up (two showing,
+two still hidden), and the crawl is at its second stop.
 
 It prints a host link (organiser tools + your own guest spot) and one link per fake
 guest. Open a guest link in a private window to see what friends see.
@@ -114,6 +114,16 @@ def main() -> None:
         tokens = {name: rsvp(name) for name in GUESTS}
         tokens["Eli"] = rsvp("Eli", "maybe")  # not on the crawl: shows how outsiders see it
 
+        # The host's bonuses menu: two show at the start, one at stop 3, one stays secret.
+        bonus = {}
+        for title, body in {
+            "Make a toast": {"kind": "counter", "points": 1, "reveal": "start"},
+            "Selfie with the bartender": {"kind": "challenge", "points": 5, "reveal": "start"},
+            "Win a round of darts": {"kind": "challenge", "points": 3, "reveal": "stop", "stop_bar_id": bars[2].id},
+            "Get the whole bar singing": {"kind": "challenge", "points": 10, "reveal": "manual"},
+        }.items():
+            bonus[title] = ok(c.post(f"/api/shared/{slug}/live/bonuses", json={"title": title, **body}, headers=host))["id"]
+
         ok(c.post(f"/api/shared/{slug}/live/start", json={"rounds": True}, headers=host))
 
         def drink(token, kind, name=None, stop=None):
@@ -131,6 +141,10 @@ def main() -> None:
         drink(tokens["Ana"], "shot", "Tequila")
         drink(tokens["Ben"], "beer", "Collective Arts IPA")
         ok(c.patch(f"/api/shared/{slug}/live/me", json={"hide_drinks": True}, headers={"X-Guest-Token": tokens["Dev"]}))
+
+        for who, title in (("Ana", "Make a toast"), ("Ana", "Make a toast"), ("Ben", "Selfie with the bartender"),
+                           ("Dev", "Make a toast")):
+            ok(c.post(f"/api/shared/{slug}/live/bonuses/{bonus[title]}/entries", headers={"X-Guest-Token": tokens[who]}))
 
         # Three friends share where they are: two at the bar, one still walking over.
         here, nxt = bars[1], bars[2]
