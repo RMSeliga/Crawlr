@@ -1,7 +1,7 @@
 """Shared data shapes. These are the wire format of the API too (snake_case JSON)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -56,15 +56,49 @@ class Crawl(BaseModel):
     created_at: Optional[str] = None
 
 
+class EndPref(BaseModel):
+    """Where the crawl should finish. "subway": near any subway/metro station of the
+    city (the API fills in the stations). "address"/"point": near lat/lon."""
+    kind: Literal["subway", "address", "point"]
+    label: Optional[str] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+
+
+class Place(BaseModel):
+    name: str
+    lat: float
+    lon: float
+
+
 class Prefs(BaseModel):
     stops: int = Field(4, ge=2, le=10)
     max_walk_min: float = Field(10, gt=0, le=60)  # max walk between consecutive stops
     max_total_walk_min: Optional[float] = None
-    kinds: Optional[list[str]] = None  # None = any kind
+    kinds: Optional[list[str]] = None  # hard filter: only these kinds (None = any kind)
+    vibes: Optional[list[str]] = None  # soft: kinds the user would like; they score higher
+    variety: float = Field(0.5, ge=0, le=1)  # 0 = keep one vibe, 1 = mix it up
     start_time: str = "20:00"
-    minutes_per_stop: int = Field(45, ge=10, le=240)
+    date: Optional[str] = None  # "YYYY-MM-DD" of the crawl, for opening hours; None = today
+    minutes_per_stop: int = Field(30, ge=10, le=240)
+    # Where: either an area (centre + radius; only bars inside it are used) and/or a
+    # start point (the first bar is near it) and an end (the last bar is near it).
+    area_lat: Optional[float] = None
+    area_lon: Optional[float] = None
+    area_radius_m: float = Field(1500, gt=0, le=20000)
     start_lat: Optional[float] = None  # optional: start near this point
     start_lon: Optional[float] = None
+    end: Optional[EndPref] = None  # optional: finish near a subway station or an address
+    must_include: list[str] = Field(default_factory=list)  # bar ids every suggestion must contain
+    exclude: list[str] = Field(default_factory=list)  # bar ids never to suggest
+
+
+class EndLeg(BaseModel):
+    """The walk from the last bar to the chosen end destination."""
+    name: str
+    lat: float
+    lon: float
+    walk_min: float
 
 
 class Suggestion(BaseModel):
@@ -72,6 +106,19 @@ class Suggestion(BaseModel):
     total_walk_min: float
     score: float
     reasons: list[str] = Field(default_factory=list)
+    end_leg: Optional[EndLeg] = None
+
+
+class SwapOption(BaseModel):
+    """A bar that could replace one stop of a crawl."""
+    bar: Bar
+    match: float  # 0-100: similarity to the current bar + how well it fits the preferences
+    fits: bool  # True when every walk stays within the max walk and it is not known to be closed
+    walk_from_current_min: float
+    walk_from_prev_min: Optional[float] = None
+    walk_to_next_min: Optional[float] = None
+    added_walk_min: float  # change in the crawl's total walking (negative = shorter)
+    open_status: Optional[bool] = None  # True open, False closed, None unknown
 
 
 class Leg(BaseModel):

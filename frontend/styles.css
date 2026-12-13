@@ -114,3 +114,20 @@ legend { font-size: 0.85rem; color: var(--muted); }
 .stop-marker.preview { background: var(--accent); color: #1b1530; }
 .popup-name { font-weight: 700; }
 .popup-meta { color: var(--muted); font-size: 0.85rem; margin: 2px 0 6px; }
+
+/* Planning extras */
+.prefs select, .swap-panel select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.range-ends { display: flex; justify-content: space-between; font-size: 0.8rem; }
+details.more { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+details.more summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+details.more[open] { display: grid; gap: 8px; }
+.end-leg { color: var(--muted); font-size: 0.85rem; margin: 4px 0 0; }
+.stop .btns button.swap { width: auto; padding: 0 8px; font-size: 0.8rem; }
+.stop.swapping { border-color: var(--accent); box-shadow: 0 0 0 2px #f2a93b55; }
+.swap-panel { border: 1px solid var(--accent); border-radius: var(--radius); padding: 4px 12px 8px; margin: 8px 0; background: #fffaf0; }
+.swap-panel h3 { margin: 8px 0; }
+.swap-list .badge { display: inline-block; font-size: 0.72rem; font-weight: 700; background: var(--accent); color: #1b1530; border-radius: 999px; padding: 1px 7px; margin-right: 4px; }
+.swap-list li.miss .name { color: var(--muted); }
+.swap-marker { background: #fff; color: #1b1530; border: 2px solid var(--accent); border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 11px; box-shadow: 0 1px 3px #0005; }
+.swap-marker.top { background: var(--accent); }
+.end-marker { font-size: 20px; line-height: 1; }

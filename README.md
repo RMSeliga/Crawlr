@@ -1,8 +1,12 @@
 # Crawlr
 
 Plan a bar crawl in any city: search bars, add them as stops, reorder them, set
-times, and see the walking route on a map. Or let Crawlr suggest crawls: N bars
-where every walk between stops is at most X minutes, filtered by kind of bar.
+times, and see the walking route on a map. Or let Crawlr plan one for you from
+scratch (**Plan for me** tab): pick an area (or a start point), the number of
+bars, the max walk between them, a vibe, and optionally where to end (near a
+subway station or an address). It suggests up to three crawls where every walk
+is at most X minutes. Any stop can be swapped from a map and list of bars that
+still fit.
 
 ## Run it
 
@@ -29,7 +33,9 @@ Run the tests:
 | Bar data sources | `backend/crawlr/providers/` | `BarProvider` interface. `overture` (default) and `overpass` (OSM) |
 | City lookup | `backend/crawlr/geocode.py` | OpenStreetMap Nominatim, no key |
 | Walking routes | `backend/crawlr/routing.py` | Free OSRM foot router, falls back to a straight-line estimate |
-| Suggestions | `backend/crawlr/planner.py` | Pure functions: `suggest_crawls`, `clusters`, `dedupe_bars` |
+| Suggestions | `backend/crawlr/planner.py` | Pure functions: `suggest_crawls`, `suggest_swaps`, `clusters`, `dedupe_bars` |
+| Opening hours | `backend/crawlr/hours.py` | Reads OSM-style `opening_hours`; unknown hours score neutral |
+| Subway stations | `backend/crawlr/transit.py` | From Overture, cached per city, for "end near a subway station" |
 | Storage | `backend/crawlr/store.py` | SQLite at `%USERPROFILE%\.crawlr\data\crawlr.db` |
 | Frontend | `frontend/` | Plain HTML/JS + Leaflet from a CDN. No build step |
 
@@ -61,4 +67,8 @@ See `backend/crawlr/config.py`.
 * Suggestions use straight-line walking estimates; the builder replaces them
   with real routed times once you use a suggestion.
 * A city name picks the first match (e.g. "Ontario" finds Ontario, California).
-* No opening hours yet (Overture doesn't carry them).
+* No opening hours yet (Overture doesn't carry them). The planner already checks
+  them for any bar that has them (e.g. OSM bars).
+* The Overture category names used for subway stations are a best guess, not yet
+  checked against live data. If "Near a subway station" finds none, see
+  `transit.STATION_CATEGORIES`.

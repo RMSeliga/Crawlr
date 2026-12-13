@@ -23,7 +23,7 @@
     <section class="panel">
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="build" role="tab">Build</button>
-        <button class="tab" data-tab="suggest" role="tab">Suggest</button>
+        <button class="tab" data-tab="suggest" role="tab">Plan for me</button>
       </nav>
 
       <!-- BUILD -------------------------------------------------------- -->
@@ -34,6 +34,26 @@
         </div>
 
         <ol id="stops" class="stops"></ol>
+
+        <section id="swap-panel" class="swap-panel" hidden>
+          <div class="row">
+            <h3 class="grow" id="swap-title">Find a swap</h3>
+            <button id="swap-close" class="ghost" aria-label="Close swap">✕</button>
+          </div>
+          <p class="muted">Bars that keep every walk within your limit. They're also on the map: tap a pin to swap it in.</p>
+          <div class="row">
+            <label class="time-label">Sort
+              <select id="swap-sort">
+                <option value="match">Best match</option>
+                <option value="closest">Closest to current bar</option>
+                <option value="walk">Least extra walking</option>
+              </select>
+            </label>
+            <label class="time-label"><input id="swap-show-all" type="checkbox"> Show near misses</label>
+          </div>
+          <div id="swap-kinds" class="chips"></div>
+          <ul id="swap-list" class="results swap-list"></ul>
+        </section>
         <p id="stops-empty" class="muted">No stops yet. Search below or tap a bar on the map.</p>
         <div id="totals" class="totals" hidden></div>
 
@@ -53,14 +73,51 @@
         <form id="suggest-form" class="prefs">
           <label>Number of bars <input name="stops" type="number" min="2" max="10" value="4"></label>
           <label>Max walk between bars (min) <input name="max_walk_min" type="number" min="1" max="60" value="10"></label>
-          <label>Max walking in total (min, optional) <input name="max_total_walk_min" type="number" min="1" max="240" placeholder="any"></label>
           <label>Start time <input name="start_time" type="time" value="20:00"></label>
-          <label>Minutes at each bar <input name="minutes_per_stop" type="number" min="10" max="240" value="45"></label>
-          <label class="check"><input name="near_center" type="checkbox" checked> Start near the middle of the map</label>
           <fieldset>
-            <legend>Kinds of bars (none ticked = any)</legend>
-            <div id="kind-chips" class="chips"></div>
+            <legend>Where should the crawl be?</legend>
+            <label class="check"><input type="radio" name="where" value="map" checked> Around the middle of the map</label>
+            <label class="check"><input type="radio" name="where" value="place"> Around a neighbourhood or address</label>
+            <label class="check"><input type="radio" name="where" value="start"> Start at an address</label>
+            <div id="where-row" class="row" hidden>
+              <input name="where_query" class="grow" placeholder="e.g. Ossington or 100 Queen St W" aria-label="Neighbourhood or address">
+              <button type="button" id="where-btn" class="ghost">Find</button>
+            </div>
+            <p id="where-found" class="muted" hidden></p>
+            <label id="radius-label">Area size
+              <select name="area_radius_m">
+                <option value="800">Small (800 m around)</option>
+                <option value="1500" selected>Medium (1.5 km around)</option>
+                <option value="3000">Large (3 km around)</option>
+              </select>
+            </label>
           </fieldset>
+          <fieldset>
+            <legend>Vibe: kinds of bar you'd like (none ticked = anything)</legend>
+            <div id="kind-chips" class="chips"></div>
+            <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
+          </fieldset>
+          <label>Mix it up <input name="variety" type="range" min="0" max="1" step="0.25" value="0.5">
+            <span class="range-ends"><span>Keep one vibe</span><span>Mix it up</span></span></label>
+
+          <details class="more" id="end-details">
+            <summary>Plan end destination</summary>
+            <label class="check"><input type="radio" name="end_kind" value="" checked> Anywhere</label>
+            <label class="check"><input type="radio" name="end_kind" value="subway"> Near a subway station</label>
+            <label class="check"><input type="radio" name="end_kind" value="address"> Near an address</label>
+            <div id="end-address-row" class="row" hidden>
+              <input name="end_address" class="grow" placeholder="e.g. 100 Queen St W" aria-label="End address">
+              <button type="button" id="end-address-btn" class="ghost">Find</button>
+            </div>
+            <p id="end-address-found" class="muted" hidden></p>
+          </details>
+
+          <details class="more">
+            <summary>Advanced settings</summary>
+            <label>Default minutes at each bar <input name="minutes_per_stop" type="number" min="10" max="240" value="30"></label>
+            <label>Max walking in total (min, optional) <input name="max_total_walk_min" type="number" min="1" max="240" placeholder="any"></label>
+            <label>Date (for opening hours) <input name="date" type="date"></label>
+          </details>
           <button type="submit" class="primary">Suggest crawls</button>
         </form>
         <div id="suggestions"></div>
