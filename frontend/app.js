@@ -89,6 +89,9 @@ const previewLayer = L.layerGroup().addTo(map);
 const swapLayer = L.layerGroup().addTo(map);
 const canvas = L.canvas({ padding: 0.5 });
 
+/** A crawl exists once one was planned (or opened); bars can then be added to it by hand. */
+const hasCrawl = () => state.crawl.stops.length > 0 || !!state.share;
+
 function barPopup(bar) {
   const inCrawl = state.crawl.stops.some((s) => s.bar_id === bar.id);
   const div = document.createElement("div");
@@ -96,8 +99,8 @@ function barPopup(bar) {
     <div class="popup-name">${esc(bar.name)}</div>
     <div class="popup-meta">${esc(kindLabel(bar.kind))}${bar.address ? " · " + esc(bar.address) : ""}</div>
     ${bar.website ? `<div><a href="${esc(bar.website)}" target="_blank" rel="noopener">Website</a></div>` : ""}
-    <button class="primary" ${inCrawl ? "disabled" : ""}>${inCrawl ? "In your crawl" : "Add to crawl"}</button>`;
-  div.querySelector("button").addEventListener("click", () => { addStop(bar); map.closePopup(); });
+    ${hasCrawl() ? `<button class="primary" ${inCrawl ? "disabled" : ""}>${inCrawl ? "In your crawl" : "Add to your crawl"}</button>` : ""}`;
+  div.querySelector("button")?.addEventListener("click", () => { addStop(bar); map.closePopup(); });
   return div;
 }
 
@@ -277,6 +280,9 @@ function renderStops() {
     ol.appendChild(li);
   });
 
+  $("#no-crawl").hidden = hasCrawl();
+  $("#crawl-editor").hidden = !hasCrawl();
+  $("#crawl-tab").textContent = stops.length ? `Your crawl (${stops.length})` : "Your crawl";
   $("#stops-empty").hidden = stops.length > 0;
   const totals = $("#totals");
   if (stops.length) {
@@ -338,9 +344,17 @@ function setShare(share) {
   renderShareControls();
 }
 
+const VOTING_LABELS = {
+  suggestion: "you decide; friends' votes are advice",
+  democratic: "the group decides by majority vote",
+};
+const chosenVotingMode = () => $("#suggest-form").querySelector("input[name=voting_mode]:checked")?.value || "suggestion";
+
 function renderShareControls() {
   $("#save-btn").textContent = state.share ? "Save changes" : "Save & share";
-  $("#voting-wrap").hidden = !!state.share;
+  $("#decides-note").textContent = state.share
+    ? "Who decides changes can be switched on the shared page."
+    : `When friends want changes, ${VOTING_LABELS[chosenVotingMode()]} (set under Plan a crawl).`;
 }
 
 /** Save the crawl. The first save creates a link for friends; later saves update that same link. */
@@ -359,7 +373,7 @@ async function saveCrawl() {
     } else {
       const saved = await api("/api/crawls", { method: "POST", body });
       const info = await api(`/api/crawls/${encodeURIComponent(saved.id)}/share`, {
-        method: "POST", body: { voting_mode: $("#voting-mode").value },
+        method: "POST", body: { voting_mode: chosenVotingMode() },
       });
       share = { crawl_id: saved.id, slug: info.slug, edit_token: info.edit_token };
       setShare(share);
@@ -722,15 +736,18 @@ $("#crawl-title").addEventListener("input", (e) => { state.crawl.title = e.targe
 $("#start-time").addEventListener("change", (e) => { state.crawl.start_time = e.target.value || "20:00"; state.crawl.id = null; persistCrawl(); renderStops(); });
 $("#save-btn").addEventListener("click", saveCrawl);
 $("#clear-btn").addEventListener("click", () => {
-  if (state.crawl.stops.length && !confirm("Remove all stops?")) return;
+  if (state.crawl.stops.length && !confirm("Drop this crawl and plan a new one? A link you already shared keeps working.")) return;
   closeSwap();
   state.crawl = { id: null, title: "", start_time: state.crawl.start_time, stops: [], end_leg: null };
   $("#crawl-title").value = "";
   $("#share").hidden = true;
-  setShare(null); // a cleared crawl is a new crawl with its own link
+  setShare(null); // a new crawl gets its own link
   crawlChanged();
+  switchTab("suggest");
 });
+$("#go-plan").addEventListener("click", () => switchTab("suggest"));
 $("#suggest-form").addEventListener("submit", runSuggest);
+$("#suggest-form").querySelectorAll("input[name=voting_mode]").forEach((r) => r.addEventListener("change", renderShareControls));
 $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
 
 // Advanced setting: default minutes at each bar (remembered on this device).
@@ -807,6 +824,8 @@ async function init() {
   renderResults();
   renderShareControls();
   if (state.share) setShare(state.share);
+  // Planning is the way in; a crawl opened from a link goes straight to editing.
+  switchTab(crawlId && state.crawl.stops.length ? "build" : "suggest");
   crawlChanged({ fit: state.crawl.stops.length > 0 });
   if (!city) setStatus('Type a city and press Load to get started (try "Toronto").');
 }
