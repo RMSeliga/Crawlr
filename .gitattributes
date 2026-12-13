@@ -1,0 +1,2 @@
+# Keep the Windows launcher's CRLF line endings exactly as they are (cmd.exe needs them).
+*.bat -text

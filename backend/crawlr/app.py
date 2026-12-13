@@ -1,0 +1,179 @@
+"""HTTP API + static frontend. Run with:  python -m uvicorn crawlr.app:app --app-dir backend"""
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import config, planner
+from .geo import bbox_area_km2
+from .geocode import GeocodeError, search_cities
+from .models import Bar, City, Crawl, Prefs, Route, Suggestion
+from .providers import BarProviderError, get_provider
+from .routing import get_router
+from .store import Store
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("crawlr")
+
+FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+
+app = FastAPI(title="Crawlr", version="0.1.0")
+store = Store(config.DB_PATH)
+router = get_router()
+_load_locks: dict[str, threading.Lock] = {}
+_bars_cache: dict[str, tuple[str, list[Bar]]] = {}  # city_id -> (fetched_at, bars)
+
+
+def _bars(city: City) -> list[Bar]:
+    cached = _bars_cache.get(city.id)
+    if cached and cached[0] == city.fetched_at:
+        return cached[1]
+    bars = store.bars_for_city(city.id)
+    _bars_cache[city.id] = (city.fetched_at or "", bars)
+    return bars
+
+
+def _is_stale(city: City) -> bool:
+    if not city.fetched_at:
+        return True
+    fetched = datetime.fromisoformat(city.fetched_at)
+    return datetime.now(timezone.utc) - fetched > timedelta(days=config.CITY_REFRESH_DAYS)
+
+
+# --------------------------------------------------------------------------- cities
+class LoadCityRequest(BaseModel):
+    query: str
+    refresh: bool = False
+
+
+@app.get("/api/cities", response_model=list[City])
+def list_cities():
+    return store.list_cities()
+
+
+@app.get("/api/cities/search")
+def find_cities(q: str):
+    try:
+        return search_cities(q)
+    except GeocodeError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.post("/api/cities/load", response_model=City)
+def load_city(req: LoadCityRequest):
+    """Geocode a city and pull its bars (slow the first time, cached afterwards)."""
+    try:
+        matches = search_cities(req.query, limit=1)
+    except GeocodeError as exc:
+        raise HTTPException(502, str(exc))
+    if not matches:
+        raise HTTPException(404, f"No place found for {req.query!r}")
+    m = matches[0]
+
+    existing = store.get_city(m["id"])
+    if existing and not req.refresh and not _is_stale(existing):
+        return existing
+
+    b = m["bbox"]
+    area = bbox_area_km2(b.south, b.west, b.north, b.east)
+    if area > config.MAX_CITY_AREA_KM2:
+        raise HTTPException(
+            400, f"{m['display_name']} covers about {area:,.0f} km², too big to load. Try a city name."
+        )
+
+    lock = _load_locks.setdefault(m["id"], threading.Lock())
+    with lock:
+        existing = store.get_city(m["id"])
+        if existing and not req.refresh and not _is_stale(existing):
+            return existing
+        provider = get_provider(config.BAR_PROVIDER)
+        log.info("Loading bars for %s from %s (%.0f km²)", m["display_name"], provider.name, area)
+        try:
+            bars = planner.dedupe_bars(provider.fetch_bars(b))
+        except BarProviderError as exc:
+            if existing:  # keep serving the old copy rather than failing
+                log.warning("Refresh failed, keeping cached bars: %s", exc)
+                return existing
+            raise HTTPException(502, str(exc))
+        city = City(**{k: m[k] for k in ("id", "name", "display_name", "bbox", "center_lat", "center_lon")},
+                    provider=provider.name)
+        return store.save_city_with_bars(city, bars)
+
+
+@app.get("/api/cities/{city_id}/bars", response_model=list[Bar])
+def city_bars(city_id: str, q: Optional[str] = None, kind: Optional[str] = None):
+    city = store.get_city(city_id)
+    if not city:
+        raise HTTPException(404, "City not loaded")
+    bars = _bars(city)
+    if kind:
+        kinds = set(kind.split(","))
+        bars = [b for b in bars if b.kind in kinds]
+    if q:
+        ql = q.lower()
+        bars = [b for b in bars if ql in b.name.lower() or ql in (b.address or "").lower()]
+    return bars
+
+
+@app.get("/api/cities/{city_id}/clusters")
+def city_clusters(city_id: str, max_walk_min: float = 5, min_size: int = 4):
+    city = store.get_city(city_id)
+    if not city:
+        raise HTTPException(404, "City not loaded")
+    return planner.clusters(_bars(city), max_walk_min, min_size)
+
+
+# --------------------------------------------------------------------------- planning
+class SuggestRequest(BaseModel):
+    city_id: str
+    prefs: Prefs
+
+
+@app.post("/api/suggest", response_model=list[Suggestion])
+def suggest(req: SuggestRequest):
+    city = store.get_city(req.city_id)
+    if not city:
+        raise HTTPException(404, "City not loaded")
+    return planner.suggest_crawls(_bars(city), req.prefs)
+
+
+class RouteRequest(BaseModel):
+    points: list[list[float]]  # [[lat, lon], ...]
+
+
+@app.post("/api/route", response_model=Route)
+def route(req: RouteRequest):
+    if len(req.points) > 25:
+        raise HTTPException(400, "At most 25 stops")
+    return router.route([(p[0], p[1]) for p in req.points])
+
+
+# --------------------------------------------------------------------------- crawls
+@app.post("/api/crawls", response_model=Crawl)
+def save_crawl(crawl: Crawl):
+    return store.save_crawl(crawl)
+
+
+@app.get("/api/crawls/{crawl_id}", response_model=Crawl)
+def get_crawl(crawl_id: str):
+    crawl = store.get_crawl(crawl_id)
+    if not crawl:
+        raise HTTPException(404, "Crawl not found")
+    return crawl
+
+
+# --------------------------------------------------------------------------- frontend
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")

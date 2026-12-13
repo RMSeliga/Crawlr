@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1530">
+  <title>Crawlr: plan a bar crawl</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">crawlr</div>
+    <form id="city-form" class="city-form" autocomplete="off">
+      <input id="city-input" type="search" placeholder="City, e.g. Toronto" aria-label="City">
+      <button type="submit">Load</button>
+    </form>
+  </header>
+  <div id="status" class="status" hidden></div>
+
+  <main class="layout">
+    <section class="panel">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="build" role="tab">Build</button>
+        <button class="tab" data-tab="suggest" role="tab">Suggest</button>
+      </nav>
+
+      <!-- BUILD -------------------------------------------------------- -->
+      <div class="tab-body" id="tab-build">
+        <div class="row">
+          <input id="crawl-title" class="grow" placeholder="Crawl name" aria-label="Crawl name">
+          <label class="time-label">Start <input id="start-time" type="time" value="20:00"></label>
+        </div>
+
+        <ol id="stops" class="stops"></ol>
+        <p id="stops-empty" class="muted">No stops yet. Search below or tap a bar on the map.</p>
+        <div id="totals" class="totals" hidden></div>
+
+        <div class="row actions">
+          <button id="save-btn" class="primary">Save &amp; get link</button>
+          <button id="clear-btn" class="ghost">Clear</button>
+        </div>
+        <div id="share" class="share" hidden></div>
+
+        <h3>Add bars</h3>
+        <input id="bar-search" type="search" placeholder="Search bars by name or street" aria-label="Search bars">
+        <ul id="bar-results" class="results"></ul>
+      </div>
+
+      <!-- SUGGEST ------------------------------------------------------ -->
+      <div class="tab-body" id="tab-suggest" hidden>
+        <form id="suggest-form" class="prefs">
+          <label>Number of bars <input name="stops" type="number" min="2" max="10" value="4"></label>
+          <label>Max walk between bars (min) <input name="max_walk_min" type="number" min="1" max="60" value="10"></label>
+          <label>Max walking in total (min, optional) <input name="max_total_walk_min" type="number" min="1" max="240" placeholder="any"></label>
+          <label>Start time <input name="start_time" type="time" value="20:00"></label>
+          <label>Minutes at each bar <input name="minutes_per_stop" type="number" min="10" max="240" value="45"></label>
+          <label class="check"><input name="near_center" type="checkbox" checked> Start near the middle of the map</label>
+          <fieldset>
+            <legend>Kinds of bars (none ticked = any)</legend>
+            <div id="kind-chips" class="chips"></div>
+          </fieldset>
+          <button type="submit" class="primary">Suggest crawls</button>
+        </form>
+        <div id="suggestions"></div>
+      </div>
+    </section>
+
+    <section class="map-wrap"><div id="map"></div></section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
