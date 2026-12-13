@@ -46,6 +46,19 @@ def test_page_has_link_preview_tags(client, shared):
     assert client.get("/c/nope").status_code == 404
 
 
+def test_public_address_is_used_for_links(client, shared, monkeypatch):
+    """Behind a tunnel, links and the frontend's config use the public address, even
+    when the organiser works on localhost."""
+    from crawlr import config
+    slug = shared[1]["slug"]
+    monkeypatch.setattr(config, "PUBLIC_BASE_URL", "")
+    assert client.get("/api/config").json() == {"public_base_url": None}
+    monkeypatch.setattr(config, "PUBLIC_BASE_URL", "https://abc.trycloudflare.com")
+    assert client.get("/api/config").json() == {"public_base_url": "https://abc.trycloudflare.com"}
+    page = client.get(f"/c/{slug}")
+    assert f'content="https://abc.trycloudflare.com/c/{slug}"' in page.text
+
+
 def test_second_share_call_needs_edit_token(client, shared):
     crawl, share = shared
     assert client.post(f"/api/crawls/{crawl['id']}/share", json={}).status_code == 403

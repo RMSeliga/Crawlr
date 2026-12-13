@@ -272,8 +272,12 @@ $("#suggest-box").addEventListener("toggle", (e) => { if (e.target.open) searchB
 $("#voting-mode").addEventListener("change", (e) => patchShare({ voting_mode: e.target.value }));
 $("#allow-suggestions").addEventListener("change", (e) => patchShare({ allow_suggestions: e.target.checked }));
 $("#show-attendees").addEventListener("change", (e) => patchShare({ show_attendees: e.target.checked }));
+// Use the app's public address (e.g. a Cloudflare tunnel) for copied links, even on localhost.
+let publicOrigin = location.origin;
+fetch("/api/config").then((r) => (r.ok ? r.json() : {}))
+  .then((c) => { if (c.public_base_url) publicOrigin = c.public_base_url; }).catch(() => {});
 $("#copy-link").addEventListener("click", async () => {
-  const url = `${location.origin}/c/${slug}`;
+  const url = `${publicOrigin}/c/${slug}`;
   if (navigator.share) { try { await navigator.share({ title: view.crawl.title, url }); return; } catch (_) {} }
   try { await navigator.clipboard.writeText(url); setStatus("Link copied."); } catch (_) { prompt("Copy this link:", url); }
 });
