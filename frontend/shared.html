@@ -53,6 +53,12 @@
             <p id="kinds-total" class="muted small"></p>
           </div>
 
+          <details id="live-bonuses" class="box bonuses" hidden>
+            <summary>🎁 Bonuses <span id="bonus-count" class="count-pill"></span></summary>
+            <ul id="bonus-list" class="bonus-list"></ul>
+            <div id="bonus-board"></div>
+          </details>
+
           <div id="live-where" class="box">
             <h3>Where's everyone</h3>
             <label class="check"><input id="share-location" type="checkbox"> Share my location with the group</label>
@@ -94,6 +100,34 @@
             <p class="muted small">Starting locks in everyone who said "I'm in" and opens the live view for drinks and rounds.</p>
           </div>
         </div>
+
+        <!-- Organiser's bonuses menu (live.js): only the organiser sees this -->
+        <details id="bonus-admin" class="box organiser" hidden>
+          <summary>🎁 Bonuses menu <span class="muted small">(only you see this)</span></summary>
+          <p class="muted small">Custom trackers for the night. Friends don't see a bonus until it's revealed.</p>
+          <ul id="bonus-admin-list" class="bonus-list"></ul>
+          <form id="bonus-form" class="bonus-form" autocomplete="off">
+            <input id="bonus-title" maxlength="80" placeholder="e.g. Selfie with the bartender" aria-label="Bonus" required>
+            <div class="row wrap">
+              <label class="field">Type
+                <select id="bonus-kind">
+                  <option value="challenge">Challenge: once each</option>
+                  <option value="counter">Counter: +1 every time</option>
+                </select>
+              </label>
+              <label class="field">Points <input id="bonus-points" type="number" min="0" max="100" value="1"></label>
+            </div>
+            <label class="field">Appears
+              <select id="bonus-reveal">
+                <option value="start">When the crawl starts</option>
+                <option value="stop">When we reach a stop</option>
+                <option value="manual">When I reveal it</option>
+              </select>
+            </label>
+            <label class="field">Only at stop <select id="bonus-stop"></select></label>
+            <button class="primary" type="submit">Add bonus</button>
+          </form>
+        </details>
 
         <!-- RSVP -->
         <div class="box" id="rsvp-box">

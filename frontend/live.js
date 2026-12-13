@@ -50,6 +50,7 @@ function renderLive() {
   $("#rsvp-box").hidden = inside && !live.organiser ? true : status === "ended";
   if (status === "live" && !inside) $("#rsvp-heading").textContent = "The crawl is on! Say you're in to join.";
 
+  renderBonusAdmin(status);
   $("#live").hidden = status === "planned";
   if (status === "planned") return;
 
@@ -64,6 +65,7 @@ function renderLive() {
     $("#kinds-total").textContent = status === "live" ? "Only people on the crawl can see what's happening." : "";
     $("#live-host").hidden = true;
     $("#live-where").hidden = true;
+    $("#live-bonuses").hidden = true;
     stopSharing(false);
     peopleLayer.clearLayers();
     return;
@@ -155,6 +157,9 @@ function renderLive() {
   $("#kinds-total").textContent = Object.entries(live.totals.by_kind)
     .map(([k, n]) => `${KIND_LABELS[k] || k} ${n}`).join(" · ");
 
+  // ---- Bonuses (only revealed ones reach guests)
+  renderBonuses(isLive);
+
   // ---- Where's everyone
   renderWhere(isLive);
 
@@ -171,6 +176,77 @@ function renderLive() {
     });
   }
 }
+
+// ------------------------------------------------------------------ bonuses
+const REVEAL_LABELS = { start: "at the start", stop: "at its stop", manual: "when you reveal it" };
+
+function bonusMeta(b) {
+  const where = b.stop_bar_id ? ` · at ${esc(stopName(view.crawl, b.stop_bar_id))}` : "";
+  return `${b.points} pt${b.points === 1 ? "" : "s"}${b.kind === "counter" ? " each time" : ""}${where}`;
+}
+
+function renderBonuses(isLive) {
+  const list = (live.bonuses || []).filter((b) => b.revealed);
+  const box = $("#live-bonuses");
+  box.hidden = !list.length;
+  if (!list.length) return;
+  $("#bonus-count").textContent = list.length;
+  const canPlay = isLive && !!live.me;
+  $("#bonus-list").innerHTML = "";
+  for (const b of list) {
+    const li = document.createElement("li");
+    const done = b.kind === "challenge" && b.mine > 0;
+    const who = b.by.map((x) => `${esc(x.name)}${b.kind === "counter" ? ` ×${x.count}` : ""}`).join(", ");
+    li.innerHTML = `<div><b>${esc(b.title)}</b><div class="muted small">${bonusMeta(b)}${who ? ` · ${who}` : ""}</div></div>
+      <div class="row">${canPlay ? `
+        ${b.mine ? '<button class="ghost small undo">Undo</button>' : ""}
+        ${done ? '<span class="done">Done ✓</span>' : `<button class="primary small hit">${b.kind === "counter" ? `+1${b.mine ? ` (${b.mine})` : ""}` : "Done it"}</button>`}` : ""}</div>`;
+    li.querySelector(".hit")?.addEventListener("click", () => liveAction(`/bonuses/${b.id}/entries`, "POST", undefined, b.kind === "challenge" ? `Nice! +${b.points}` : ""));
+    li.querySelector(".undo")?.addEventListener("click", () => liveAction(`/bonuses/${b.id}/entries/last`, "DELETE"));
+    $("#bonus-list").appendChild(li);
+  }
+  const board = live.bonus_board || [];
+  $("#bonus-board").innerHTML = board.length
+    ? `<h4>Leaderboard</h4><ol class="board">${board.map((x) => `<li><span>${esc(x.name)}</span><b>${x.points}</b></li>`).join("")}</ol>` : "";
+}
+
+function renderBonusAdmin(status) {
+  const show = live.organiser && status !== "ended";
+  $("#bonus-admin").hidden = !show;
+  if (!show) return;
+  const stops = view.crawl.stops;
+  const sel = $("#bonus-stop");
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">Any stop</option>` + stops.map((s, i) => `<option value="${esc(s.bar_id)}">${i + 1}. ${esc(s.bar?.name || s.bar_id)}</option>`).join("");
+  sel.value = stops.some((s) => s.bar_id === prev) ? prev : "";
+  const ul = $("#bonus-admin-list");
+  const bs = live.bonuses || [];
+  ul.innerHTML = bs.length ? "" : '<li class="muted small">No bonuses yet.</li>';
+  for (const b of bs) {
+    const li = document.createElement("li");
+    li.innerHTML = `<div><b>${esc(b.title)}</b> <span class="tag ${b.revealed ? "on" : ""}">${b.revealed ? "Showing" : "Hidden"}</span>
+        <div class="muted small">${bonusMeta(b)}${b.revealed ? "" : ` · appears ${REVEAL_LABELS[b.reveal]}`}${b.by?.length ? ` · ${b.by.map((x) => esc(x.name)).join(", ")}` : ""}</div></div>
+      <div class="row">${b.revealed ? "" : '<button class="ghost small reveal">Reveal now</button>'}<button class="ghost small danger del" title="Delete">✕</button></div>`;
+    li.querySelector(".reveal")?.addEventListener("click", () => liveAction(`/bonuses/${b.id}`, "PATCH", { revealed: true }, `"${b.title}" is now showing.`));
+    li.querySelector(".del").addEventListener("click", () => { if (confirm(`Delete "${b.title}"?`)) liveAction(`/bonuses/${b.id}`, "DELETE"); });
+    ul.appendChild(li);
+  }
+}
+
+$("#bonus-reveal").addEventListener("change", (e) => { if (e.target.value === "stop" && !$("#bonus-stop").value) $("#bonus-stop").focus(); });
+$("#bonus-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const body = {
+    title: $("#bonus-title").value.trim(),
+    kind: $("#bonus-kind").value,
+    points: Math.max(0, Math.min(100, parseInt($("#bonus-points").value, 10) || 0)),
+    reveal: $("#bonus-reveal").value,
+    stop_bar_id: $("#bonus-stop").value || null,
+  };
+  if (!body.title) return;
+  await liveAction("/bonuses", "POST", body, "Bonus added.");
+  $("#bonus-title").value = "";
+});
 
 // ------------------------------------------------------------------ live location
 // Opt-in. The browser's location is read only while this page is open; we send at most one
