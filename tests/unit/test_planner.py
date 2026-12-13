@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
 from crawlr.geo import estimate_walk_min, format_hhmm, parse_hhmm  # noqa: E402
 from crawlr.models import Bar, Prefs  # noqa: E402
