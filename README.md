@@ -1,12 +1,12 @@
 # Crawlr
 
-Plan a bar crawl in any city: search bars, add them as stops, reorder them, set
-times, and see the walking route on a map. Or let Crawlr plan one for you from
-scratch (**Plan for me** tab): pick an area (or a start point), the number of
-bars, the max walk between them, a vibe, and optionally where to end (near a
-subway station or an address). It suggests up to three crawls where every walk
-is at most X minutes. Any stop can be swapped from a map and list of bars that
-still fit.
+Plan a bar crawl in any city. In **Plan a crawl** you pick an area (or a start
+point), the number of bars, the max walk between them, a vibe, optionally where
+to end (near a subway station or an address), and who decides when friends want
+changes (you, or a majority vote). Crawlr suggests up to three crawls where every
+walk is at most X minutes. Pick one and tweak it under **Your crawl**: swap any
+stop from a map and list of bars that still fit, reorder, remove, add another
+bar, set times, then save and share it.
 
 ## Run it
 
