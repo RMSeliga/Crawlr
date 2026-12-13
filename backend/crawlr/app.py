@@ -48,6 +48,14 @@ def _is_stale(city: City) -> bool:
     return datetime.now(timezone.utc) - fetched > timedelta(days=config.CITY_REFRESH_DAYS)
 
 
+# --------------------------------------------------------------------------- config
+@app.get("/api/config")
+def public_config():
+    """Settings the frontend needs: the public address for share links (empty when
+    the app only runs on this computer)."""
+    return {"public_base_url": config.PUBLIC_BASE_URL or None}
+
+
 # --------------------------------------------------------------------------- cities
 class LoadCityRequest(BaseModel):
     query: str
