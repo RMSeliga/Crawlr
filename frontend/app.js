@@ -378,8 +378,15 @@ async function saveCrawl() {
   }
 }
 
+// Share links use the app's public address (e.g. a Cloudflare tunnel) when it has one,
+// even while the organiser works on http://localhost.
+let publicOrigin = location.origin;
+fetch("/api/config").then((r) => (r.ok ? r.json() : {}))
+  .then((c) => { if (c.public_base_url) publicOrigin = c.public_base_url; }).catch(() => {});
+const isLocalOrigin = (origin) => /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(origin);
+
 function showShareBox(share) {
-  const url = `${location.origin}/c/${encodeURIComponent(share.slug)}`;
+  const url = `${publicOrigin}/c/${encodeURIComponent(share.slug)}`;
   const organiserUrl = `${url}?edit=${encodeURIComponent(share.edit_token)}`;
   const box = $("#share");
   box.hidden = false;
@@ -388,7 +395,7 @@ function showShareBox(share) {
     <div class="share-link"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>
     <div class="row"><button class="primary" id="share-send">Send to friends</button><a class="ghost-link" href="${esc(url)}" target="_blank" rel="noopener">Open RSVP page</a></div>
     <details class="muted"><summary>Organiser link for your other devices (keep it private)</summary><div class="share-link">${esc(organiserUrl)}</div></details>
-    ${location.hostname === "localhost" || location.hostname === "127.0.0.1" ? '<div class="muted">This app is running on this computer, so friends can only open the link once Crawlr is hosted online.</div>' : ""}`;
+    ${isLocalOrigin(publicOrigin) ? '<div class="muted">This app is running on this computer only, so friends can\'t open the link. Start it with run-crawlr-public.bat to share it.</div>' : ""}`;
   box.querySelector("#share-send").onclick = async () => {
     if (navigator.share) { try { await navigator.share({ title: state.crawl.title || "Bar crawl", url }); return; } catch (_) {} }
     try { await navigator.clipboard.writeText(url); setStatus("Link copied."); setTimeout(() => setStatus(null), 3000); }

@@ -14,6 +14,16 @@ Double-click **`run-crawlr.bat`**. The first run creates a Python environment in
 `%USERPROFILE%\.crawlr\venv` and installs packages (a minute or two); later runs
 start in seconds. It opens http://localhost:8017. Close the window to stop.
 
+**To let friends open your share links**, double-click **`run-crawlr-public.bat`**
+instead (run `run-crawlr.bat` once first). It starts Crawlr plus a free
+Cloudflare quick tunnel (no account; `cloudflared.exe` is downloaded once to
+`%USERPROFILE%\.crawlr\bin`). The window shows the public address, something
+like `https://some-random-words.trycloudflare.com`, and copies it to the
+clipboard. Share links made in the app use it automatically while you keep
+planning at http://localhost:8017. The address changes every time you start it,
+so links from an earlier run stop working; a fixed address needs a (free)
+Cloudflare account and a domain. Close the window to take Crawlr offline.
+
 Type a city (e.g. `Toronto`) and press **Load**. The first load of a city pulls
 its bars from open map data (about 15 to 30 seconds); after that it is cached
 and refreshed when older than 7 days.
@@ -90,8 +100,8 @@ previews use it.
 
 ## Known gaps (v1)
 
-* Shared links only work for friends once the app is hosted online (or reached
-  through a tunnel); on the laptop alone they open only on this computer.
+* Friends can open shared links only while `run-crawlr-public.bat` is running,
+  and only until it restarts (the quick-tunnel address changes each time).
 * A crawl has a start time but no date yet, so there's no calendar file.
 * Organiser edits and friends' votes on the same crawl are last-write-wins; the
   builder warns before saving over changes friends' votes made.
