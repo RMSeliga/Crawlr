@@ -22,12 +22,17 @@
   <main class="layout">
     <section class="panel">
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="build" role="tab">Build</button>
-        <button class="tab" data-tab="suggest" role="tab">Plan for me</button>
+        <button class="tab active" data-tab="suggest" role="tab">Plan a crawl</button>
+        <button class="tab" data-tab="build" role="tab" id="crawl-tab">Your crawl</button>
       </nav>
 
-      <!-- BUILD -------------------------------------------------------- -->
-      <div class="tab-body" id="tab-build">
+      <!-- YOUR CRAWL: edit a planned crawl ------------------------------ -->
+      <div class="tab-body" id="tab-build" hidden>
+        <div id="no-crawl" class="empty-crawl">
+          <p>You don't have a crawl yet. Plan one and pick the option you like; you can then tweak it here.</p>
+          <button type="button" class="primary" id="go-plan">Plan a crawl</button>
+        </div>
+        <div id="crawl-editor" hidden>
         <div class="row">
           <input id="crawl-title" class="grow" placeholder="Crawl name" aria-label="Crawl name">
           <label class="time-label">Start <input id="start-time" type="time" value="20:00"></label>
@@ -54,28 +59,26 @@
           <div id="swap-kinds" class="chips"></div>
           <ul id="swap-list" class="results swap-list"></ul>
         </section>
-        <p id="stops-empty" class="muted">No stops yet. Search below or tap a bar on the map.</p>
+        <p id="stops-empty" class="muted">This crawl has no stops left. Add a bar below or plan a new crawl.</p>
         <div id="totals" class="totals" hidden></div>
 
-        <label id="voting-wrap" class="voting">Friends' votes
-          <select id="voting-mode" aria-label="Voting style">
-            <option value="suggestion">Suggestion: I approve changes</option>
-            <option value="democratic">Democratic: majority decides</option>
-          </select>
-        </label>
         <div class="row actions">
           <button id="save-btn" class="primary">Save &amp; share</button>
-          <button id="clear-btn" class="ghost">Clear</button>
+          <button id="clear-btn" class="ghost">Start over</button>
         </div>
+        <p id="decides-note" class="muted"></p>
         <div id="share" class="share" hidden></div>
 
-        <h3>Add bars</h3>
-        <input id="bar-search" type="search" placeholder="Search bars by name or street" aria-label="Search bars">
-        <ul id="bar-results" class="results"></ul>
+        <details class="more" id="add-bars">
+          <summary>Add another bar</summary>
+          <input id="bar-search" type="search" placeholder="Search bars by name or street" aria-label="Search bars">
+          <ul id="bar-results" class="results"></ul>
+        </details>
+        </div>
       </div>
 
-      <!-- SUGGEST ------------------------------------------------------ -->
-      <div class="tab-body" id="tab-suggest" hidden>
+      <!-- PLAN A CRAWL --------------------------------------------------- -->
+      <div class="tab-body" id="tab-suggest">
         <form id="suggest-form" class="prefs">
           <label>Number of bars <input name="stops" type="number" min="2" max="10" value="4"></label>
           <label>Max walk between bars (min) <input name="max_walk_min" type="number" min="1" max="60" value="10"></label>
@@ -117,6 +120,12 @@
             </div>
             <p id="end-address-found" class="muted" hidden></p>
           </details>
+
+          <fieldset>
+            <legend>When friends want to change the route</legend>
+            <label class="check"><input type="radio" name="voting_mode" value="suggestion" checked> I decide: friends' votes are advice</label>
+            <label class="check"><input type="radio" name="voting_mode" value="democratic"> The group decides: majority vote wins</label>
+          </fieldset>
 
           <details class="more">
             <summary>Advanced settings</summary>
