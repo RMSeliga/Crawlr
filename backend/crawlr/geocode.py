@@ -59,3 +59,22 @@ def search_cities(query: str, limit: int = 5) -> list[dict]:
             }
         )
     return cities
+
+
+def search_address(query: str, bbox: BBox | None = None, limit: int = 5) -> list[dict]:
+    """Addresses or places for a free-text query, preferring results inside bbox."""
+    params = {"q": query, "format": "jsonv2", "limit": limit}
+    if bbox is not None:
+        params["viewbox"] = f"{bbox.west},{bbox.north},{bbox.east},{bbox.south}"
+        params["bounded"] = 1
+    try:
+        resp = httpx.get(NOMINATIM_URL, params=params, headers={"User-Agent": config.USER_AGENT}, timeout=20)
+        resp.raise_for_status()
+        results = resp.json()
+    except Exception as exc:
+        raise GeocodeError(f"Address lookup failed: {exc}") from exc
+    return [
+        {"name": r["display_name"].split(",")[0], "display_name": r["display_name"],
+         "lat": float(r["lat"]), "lon": float(r["lon"])}
+        for r in results
+    ]

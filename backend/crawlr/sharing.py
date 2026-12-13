@@ -187,9 +187,18 @@ def reschedule(crawl: Crawl, walking_router) -> Crawl:
 
 
 # --------------------------------------------------------------------------- router
-def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRouter:
-    """``store`` is the builder's Store (crawls, bars); sharing keeps its own tables."""
-    shares = ShareStore(db_path)
+def build_router(get_store, get_router) -> APIRouter:
+    """``get_store()`` returns the builder's Store (crawls, bars) and ``get_router()`` the
+    walking router. They are looked up on each request, so tests can swap them.
+    Sharing keeps its own tables in the same SQLite file as the store."""
+    _share_stores: dict[Path, ShareStore] = {}
+
+    def shares() -> ShareStore:
+        path = Path(get_store().path)
+        if path not in _share_stores:
+            _share_stores[path] = ShareStore(path)
+        return _share_stores[path]
+
     api = APIRouter()
 
     # ---- helpers ----------------------------------------------------------
@@ -251,7 +260,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
             r = con.execute("SELECT data FROM crawls WHERE id = ?", (crawl_id,)).fetchone()
             crawl = Crawl(**json.loads(r["data"])) if r else None
         else:
-            crawl = store.get_crawl(crawl_id)
+            crawl = get_store().get_crawl(crawl_id)
         if not crawl:
             raise HTTPException(404, "Crawl not found")
         return crawl
@@ -290,7 +299,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     def accept(con, crawl_id: str, sug) -> None:
         crawl = load_crawl(crawl_id, con)
         crawl = insert_stop(crawl, Bar(**json.loads(sug["bar"])), sug["after_bar_id"])
-        save_crawl(con, reschedule(crawl, walking_router))
+        save_crawl(con, reschedule(crawl, get_router()))
         con.execute("UPDATE suggestions SET status = 'accepted' WHERE id = ?", (sug["id"],))
         con.execute("DELETE FROM votes WHERE target_type = 'suggestion' AND target_id = ?", (str(sug["id"]),))
 
@@ -314,7 +323,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
         drop = {s.bar_id for s in crawl.stops if t.get(("stop", s.bar_id), {}).get("skip", 0) > need}
         if drop and len(crawl.stops) - len(drop) >= 1:
             kept = [s for s in crawl.stops if s.bar_id not in drop]
-            save_crawl(con, reschedule(crawl.model_copy(update={"stops": kept}), walking_router))
+            save_crawl(con, reschedule(crawl.model_copy(update={"stops": kept}), get_router()))
             for bar_id in drop:
                 con.execute(
                     "DELETE FROM votes WHERE crawl_id = ? AND target_type = 'stop' AND target_id = ?",
@@ -385,7 +394,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
                      x_edit_token: Optional[str] = Header(None)):
         """Turn on sharing for a saved crawl. Returns the edit token once; keep it."""
         load_crawl(crawl_id)
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = con.execute("SELECT * FROM shares WHERE crawl_id = ?", (crawl_id,)).fetchone()
             if row:
                 check_edit(row, x_edit_token)
@@ -404,7 +413,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     @api.patch("/api/crawls/{crawl_id}/share", response_model=ShareInfo)
     def update_share(crawl_id: str, patch: ShareSettingsPatch, request: Request,
                      x_edit_token: Optional[str] = Header(None)):
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, crawl_id=crawl_id)
             check_edit(row, x_edit_token)
             for field in ("voting_mode", "allow_suggestions", "show_attendees"):
@@ -422,7 +431,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     @api.put("/api/crawls/{crawl_id}", response_model=Crawl)
     def update_shared_crawl(crawl_id: str, crawl: Crawl, x_edit_token: Optional[str] = Header(None)):
         """The organiser edits a shared crawl in place, so the link keeps working."""
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, crawl_id=crawl_id)
             check_edit(row, x_edit_token)
             old = load_crawl(crawl_id, con)
@@ -433,7 +442,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     @api.post("/api/crawls/{crawl_id}/suggestions/{sid}/{action}")
     def decide(crawl_id: str, sid: int, action: Literal["accept", "dismiss"],
                x_edit_token: Optional[str] = Header(None)):
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, crawl_id=crawl_id)
             check_edit(row, x_edit_token)
             sug = con.execute(
@@ -451,7 +460,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     # ---- friends ------------------------------------------------------------
     @api.get("/api/shared/{slug}")
     def shared(slug: str, x_guest_token: Optional[str] = Header(None), x_edit_token: Optional[str] = Header(None)):
-        with shares.conn() as con:
+        with shares().conn() as con:
             return view(con, share_row(con, slug=slug), x_guest_token, x_edit_token)
 
     @api.post("/api/shared/{slug}/rsvp")
@@ -459,7 +468,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
         name = " ".join(req.name.split())[:MAX_NAME_LEN]
         if not name:
             raise HTTPException(400, "Please type a name")
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, slug=slug)
             me = participant(con, row, x_guest_token)
             token = None
@@ -484,7 +493,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     @api.get("/api/shared/{slug}/bars", response_model=list[Bar])
     def shared_bars(slug: str, q: str = ""):
         """Bars near this crawl's route, for the suggest-a-stop search."""
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, slug=slug)
         crawl = load_crawl(row["crawl_id"])
         pts = [(s.bar.lat, s.bar.lon) for s in crawl.stops if s.bar]
@@ -495,7 +504,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
         in_crawl = {s.bar_id for s in crawl.stops}
         ql = q.strip().lower()
         found = []
-        for b in store.bars_for_city(crawl.city):
+        for b in get_store().bars_for_city(crawl.city):
             if b.id in in_crawl or (ql and ql not in b.name.lower() and ql not in (b.address or "").lower()):
                 continue
             d = haversine_m(lat, lon, b.lat, b.lon)
@@ -506,7 +515,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
 
     @api.post("/api/shared/{slug}/suggestions")
     def suggest_stop(slug: str, req: SuggestRequest, x_guest_token: Optional[str] = Header(None)):
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, slug=slug)
             if not row["allow_suggestions"]:
                 raise HTTPException(403, "The organiser turned suggestions off")
@@ -520,7 +529,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
             n = con.execute("SELECT COUNT(*) FROM suggestions WHERE crawl_id = ?", (row["crawl_id"],)).fetchone()[0]
             if n >= MAX_SUGGESTIONS:
                 raise HTTPException(429, "This crawl has too many suggestions already")
-            bar = next((b for b in store.bars_for_city(crawl.city or "") if b.id == req.bar_id), None)
+            bar = next((b for b in get_store().bars_for_city(crawl.city or "") if b.id == req.bar_id), None)
             if not bar:
                 raise HTTPException(404, "Bar not found in this city")
             after = req.after_bar_id if any(s.bar_id == req.after_bar_id for s in crawl.stops) else None
@@ -540,7 +549,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
 
     @api.put("/api/shared/{slug}/votes")
     def vote(slug: str, req: VoteRequest, x_guest_token: Optional[str] = Header(None)):
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, slug=slug)
             me = require_participant(con, row, x_guest_token)
             if req.target_type == "suggestion" and req.value < 0:
@@ -563,15 +572,15 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
     # ---- public page + preview ------------------------------------------------
     @api.get("/c/{slug}", response_class=HTMLResponse, include_in_schema=False)
     def shared_page(slug: str, request: Request):
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = con.execute("SELECT * FROM shares WHERE slug = ?", (slug,)).fetchone()
         template = (FRONTEND_DIR / "shared.html").read_text(encoding="utf-8")
-        if not row or not store.get_crawl(row["crawl_id"]):
+        if not row or not get_store().get_crawl(row["crawl_id"]):
             title, desc, image = "Crawlr: link not found", "This crawl link doesn't exist or was turned off.", ""
             status = 404
         else:
-            crawl = store.get_crawl(row["crawl_id"])
-            with shares.conn() as con:
+            crawl = get_store().get_crawl(row["crawl_id"])
+            with shares().conn() as con:
                 going = con.execute("SELECT COUNT(*) FROM participants WHERE crawl_id = ? AND rsvp = 'in'",
                                     (row["crawl_id"],)).fetchone()[0]
             title = crawl.title or "Bar crawl"
@@ -597,7 +606,7 @@ def build_router(store, walking_router, db_path: Path = config.DB_PATH) -> APIRo
 
     @api.get("/c/{slug}/preview.png", include_in_schema=False)
     def preview(slug: str):
-        with shares.conn() as con:
+        with shares().conn() as con:
             row = share_row(con, slug=slug)
         crawl = load_crawl(row["crawl_id"])
         cache_dir = config.DATA_DIR / "previews"
