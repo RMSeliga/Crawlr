@@ -1,12 +1,21 @@
 # Crawlr
 
-Plan a bar crawl in any city. In **Plan a crawl** you pick an area (or a start
-point), the number of bars, the max walk between them, a vibe, optionally where
-to end (near a subway station or an address), and who decides when friends want
-changes (you, or a majority vote). Crawlr suggests up to three crawls where every
-walk is at most X minutes. Pick one and tweak it under **Your crawl**: swap any
-stop from a map and list of bars that still fit, reorder, remove, add another
-bar, set times, then save and share it.
+Plan a bar crawl in any city, mostly from a phone. The home page has two choices:
+
+* **Plan a crawl**: type the city, pick where (a neighbourhood or address, a start
+  address, near you, or anywhere central), the number of bars, the max walk between
+  them, a vibe, optionally where to end (near a subway station or an address), and
+  who decides when friends want changes. Crawlr suggests up to three crawls where
+  every walk is at most X minutes.
+* **Join a crawl**: type the 8-letter code a friend gave you (e.g. `TJFA-3434`),
+  for people who didn't get the link.
+
+Pick a suggestion and you get **your crawl**: Crawlr's own minimal map (just the
+stops, the walking route and the streets around it, no map tiles), step-by-step
+walking directions ("Turn left onto Queen Street West, 190 m"), and a **Show me**
+button that puts your position on the map (it stays on your phone). Under **Edit
+stops** you can swap a stop from a list of bars that still fit, reorder, remove,
+add a bar or set times, then save and share it.
 
 ## Run it
 
@@ -24,9 +33,10 @@ planning at http://localhost:8017. The address changes every time you start it,
 so links from an earlier run stop working; a fixed address needs a (free)
 Cloudflare account and a domain. Close the window to take Crawlr offline.
 
-Type a city (e.g. `Toronto`) and press **Load**. The first load of a city pulls
-its bars from open map data (about 15 to 30 seconds); after that it is cached
-and refreshed when older than 7 days.
+The first time a city is planned in, Crawlr pulls its bars from open map data
+(about 15 to 30 seconds); after that they are cached and refreshed when older than
+7 days. Streets for the crawl map are pulled the same way, about 1 km square at a
+time (a few seconds the first time an area is drawn, instant after that).
 
 Run the tests:
 
@@ -49,12 +59,14 @@ GitHub Actions runs both suites as parallel jobs on every push and pull request.
 | Bar data sources | `backend/crawlr/providers/` | `BarProvider` interface. `overture` (default) and `overpass` (OSM) |
 | City lookup | `backend/crawlr/geocode.py` | OpenStreetMap Nominatim, no key |
 | Walking routes | `backend/crawlr/routing.py` | Free OSRM foot router, falls back to a straight-line estimate |
+| Walking directions | `backend/crawlr/directions.py` | Turns OSRM's steps into sentences; compass headings when only the estimate is available |
+| Streets for the map | `backend/crawlr/roads.py` | Overture Maps transportation data via DuckDB, cached per ~1 km tile in `%USERPROFILE%\.crawlr\data\roads` |
 | Suggestions | `backend/crawlr/planner.py` | Pure functions: `suggest_crawls`, `suggest_swaps`, `clusters`, `dedupe_bars` |
 | Opening hours | `backend/crawlr/hours.py` | Reads OSM-style `opening_hours`; unknown hours score neutral |
 | Subway stations | `backend/crawlr/transit.py` | From Overture, cached per city, for "end near a subway station" |
 | Storage | `backend/crawlr/store.py` | SQLite at `%USERPROFILE%\.crawlr\data\crawlr.db` |
 | Sharing | `backend/crawlr/sharing.py` | Links for friends, RSVPs, suggestions, votes, link previews |
-| Frontend | `frontend/` | Plain HTML/JS + Leaflet from a CDN. No build step. `shared.*` is the friends' page |
+| Frontend | `frontend/` | Plain HTML/JS, no build step. `crawlmap.js` draws the crawl map as SVG. `shared.*` is the friends' page (still Leaflet) |
 
 Runtime data and the Python environment live outside OneDrive on purpose, so
 OneDrive never syncs thousands of package files or a database mid-write.

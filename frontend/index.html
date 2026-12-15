@@ -5,148 +5,177 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffd60a">
   <title>Crawlr: plan a bar crawl</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body class="app">
   <header class="topbar">
-    <div class="brand">crawlr</div>
-    <form id="city-form" class="city-form" autocomplete="off">
-      <input id="city-input" type="search" placeholder="City, e.g. Toronto" aria-label="City">
-      <button type="submit">Load</button>
-    </form>
+    <a class="brand" href="#" aria-label="Crawlr home">crawlr</a>
+    <nav class="topnav" aria-label="Sections">
+      <a href="#plan" data-screen="plan">Plan</a>
+      <a href="#crawl" data-screen="crawl" id="nav-crawl" hidden>Your crawl</a>
+    </nav>
   </header>
   <div id="status" class="status" hidden></div>
 
-  <main class="layout">
-    <section class="panel">
-      <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="suggest" role="tab">Plan a crawl</button>
-        <button class="tab" data-tab="build" role="tab" id="crawl-tab">Your crawl</button>
-      </nav>
+  <main class="screens">
+    <!-- HOME: plan or join ---------------------------------------------------- -->
+    <section class="screen home" id="screen-home" aria-labelledby="home-title">
+      <h1 id="home-title">Bar crawls, planned in a minute.</h1>
+      <p class="lede">Pick an area and a vibe. Crawlr finds bars a short walk apart and draws you the route.</p>
+      <a class="button primary big" href="#plan" id="home-plan">Plan a crawl</a>
 
-      <!-- YOUR CRAWL: edit a planned crawl ------------------------------ -->
-      <div class="tab-body" id="tab-build" hidden>
-        <div id="no-crawl" class="empty-crawl">
-          <p>You don't have a crawl yet. Plan one and pick the option you like; you can then tweak it here.</p>
-          <button type="button" class="primary" id="go-plan">Plan a crawl</button>
-        </div>
-        <div id="crawl-editor" hidden>
+      <form id="join-form" class="join box" autocomplete="off">
+        <h2>Join a crawl</h2>
+        <p class="muted">Got a code from a friend? Type it here. (If they sent you a link, just open it.)</p>
         <div class="row">
-          <input id="crawl-title" class="grow" placeholder="Crawl name" aria-label="Crawl name">
-          <label class="time-label">Start <input id="start-time" type="time" value="20:00"></label>
+          <input id="join-code" class="grow code-input" placeholder="ABCD-EFGH" aria-label="Crawl code"
+                 autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="80">
+          <button type="submit" class="primary">Join</button>
         </div>
+        <p id="join-msg" class="muted" hidden></p>
+      </form>
 
-        <ol id="stops" class="stops"></ol>
-
-        <section id="swap-panel" class="swap-panel" hidden>
-          <div class="row">
-            <h3 class="grow" id="swap-title">Find a swap</h3>
-            <button id="swap-close" class="ghost" aria-label="Close swap">✕</button>
-          </div>
-          <p class="muted">Bars that keep every walk within your limit. They're also on the map: tap a pin to swap it in.</p>
-          <div class="row">
-            <label class="time-label">Sort
-              <select id="swap-sort">
-                <option value="match">Best match</option>
-                <option value="closest">Closest to current bar</option>
-                <option value="walk">Least extra walking</option>
-              </select>
-            </label>
-            <label class="time-label"><input id="swap-show-all" type="checkbox"> Show near misses</label>
-          </div>
-          <div id="swap-kinds" class="chips"></div>
-          <ul id="swap-list" class="results swap-list"></ul>
-        </section>
-        <p id="stops-empty" class="muted">This crawl has no stops left. Add a bar below or plan a new crawl.</p>
-        <div id="totals" class="totals" hidden></div>
-
-        <div class="row actions">
-          <button id="save-btn" class="primary">Save &amp; share</button>
-          <button id="clear-btn" class="ghost">Start over</button>
-        </div>
-        <p id="decides-note" class="muted"></p>
-        <div id="share" class="share" hidden></div>
-
-        <details class="more" id="add-bars">
-          <summary>Add another bar</summary>
-          <input id="bar-search" type="search" placeholder="Search bars by name or street" aria-label="Search bars">
-          <ul id="bar-results" class="results"></ul>
-        </details>
-        </div>
-      </div>
-
-      <!-- PLAN A CRAWL --------------------------------------------------- -->
-      <div class="tab-body" id="tab-suggest">
-        <form id="suggest-form" class="prefs">
-          <label>Number of bars <input name="stops" type="number" min="2" max="10" value="4"></label>
-          <label>Max walk between bars (min) <input name="max_walk_min" type="number" min="1" max="60" value="10"></label>
-          <label>Start time <input name="start_time" type="time" value="20:00"></label>
-          <fieldset>
-            <legend>Where should the crawl be?</legend>
-            <label class="check"><input type="radio" name="where" value="map" checked> Around the middle of the map</label>
-            <label class="check"><input type="radio" name="where" value="place"> Around a neighbourhood or address</label>
-            <label class="check"><input type="radio" name="where" value="start"> Start at an address</label>
-            <div id="where-row" class="row" hidden>
-              <input name="where_query" class="grow" placeholder="e.g. Ossington or 100 Queen St W" aria-label="Neighbourhood or address">
-              <button type="button" id="where-btn" class="ghost">Find</button>
-            </div>
-            <p id="where-found" class="muted" hidden></p>
-            <label id="radius-label">Area size
-              <select name="area_radius_m">
-                <option value="800">Small (800 m around)</option>
-                <option value="1500" selected>Medium (1.5 km around)</option>
-                <option value="3000">Large (3 km around)</option>
-              </select>
-            </label>
-          </fieldset>
-          <fieldset>
-            <legend>Vibe: kinds of bar you'd like (none ticked = anything)</legend>
-            <div id="kind-chips" class="chips"></div>
-            <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
-          </fieldset>
-          <label>Mix it up <input name="variety" type="range" min="0" max="1" step="0.25" value="0.5">
-            <span class="range-ends"><span>Keep one vibe</span><span>Mix it up</span></span></label>
-
-          <details class="more" id="end-details">
-            <summary>Plan end destination</summary>
-            <label class="check"><input type="radio" name="end_kind" value="" checked> Anywhere</label>
-            <label class="check"><input type="radio" name="end_kind" value="subway"> Near a subway station</label>
-            <label class="check"><input type="radio" name="end_kind" value="address"> Near an address</label>
-            <div id="end-address-row" class="row" hidden>
-              <input name="end_address" class="grow" placeholder="e.g. 100 Queen St W" aria-label="End address">
-              <button type="button" id="end-address-btn" class="ghost">Find</button>
-            </div>
-            <p id="end-address-found" class="muted" hidden></p>
-          </details>
-
-          <fieldset>
-            <legend>When friends want to change the route</legend>
-            <label class="check"><input type="radio" name="voting_mode" value="suggestion" checked> I decide: friends' votes are advice</label>
-            <label class="check"><input type="radio" name="voting_mode" value="democratic"> The group decides: majority vote wins</label>
-          </fieldset>
-
-          <details class="more">
-            <summary>Advanced settings</summary>
-            <label>Default minutes at each bar <input name="minutes_per_stop" type="number" min="10" max="240" value="30"></label>
-            <label>Max walking in total (min, optional) <input name="max_total_walk_min" type="number" min="1" max="240" placeholder="any"></label>
-            <label>Date (for opening hours) <input name="date" type="date"></label>
-          </details>
-          <button type="submit" class="primary">Suggest crawls</button>
-        </form>
-        <div id="suggestions"></div>
-      </div>
+      <a id="resume" class="resume box" href="#crawl" hidden></a>
     </section>
 
-    <section class="map-wrap"><div id="map"></div></section>
+    <!-- PLAN A CRAWL ------------------------------------------------------------ -->
+    <section class="screen plan" id="screen-plan" hidden aria-labelledby="plan-title">
+      <h1 id="plan-title">Plan a crawl</h1>
+      <form id="suggest-form" class="prefs" autocomplete="off">
+        <label>City <input name="city" type="search" placeholder="e.g. Toronto" enterkeyhint="next"></label>
+        <fieldset>
+          <legend>Where?</legend>
+          <label class="check"><input type="radio" name="where" value="place" checked> Around a neighbourhood or address</label>
+          <label class="check"><input type="radio" name="where" value="start"> Start at an address</label>
+          <label class="check"><input type="radio" name="where" value="me"> Near me</label>
+          <label class="check"><input type="radio" name="where" value="city"> Anywhere central</label>
+          <div id="where-row" class="row">
+            <input name="where_query" class="grow" placeholder="e.g. Ossington or 100 Queen St W" aria-label="Neighbourhood or address">
+            <button type="button" id="where-btn" class="ghost">Find</button>
+          </div>
+          <p id="where-found" class="muted" hidden></p>
+          <label id="radius-label">Area size
+            <select name="area_radius_m">
+              <option value="800">Small (800 m around)</option>
+              <option value="1500" selected>Medium (1.5 km around)</option>
+              <option value="3000">Large (3 km around)</option>
+            </select>
+          </label>
+        </fieldset>
+        <div class="two">
+          <label>Bars <input name="stops" type="number" min="2" max="10" value="4" inputmode="numeric"></label>
+          <label>Max walk (min) <input name="max_walk_min" type="number" min="1" max="60" value="10" inputmode="numeric"></label>
+        </div>
+        <label>Start time <input name="start_time" type="time" value="20:00"></label>
+        <fieldset>
+          <legend>Vibe (none ticked = anything)</legend>
+          <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
+          <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
+        </fieldset>
+        <label>Mix it up <input name="variety" type="range" min="0" max="1" step="0.25" value="0.5">
+          <span class="range-ends"><span>Keep one vibe</span><span>Mix it up</span></span></label>
+
+        <details class="more" id="end-details">
+          <summary>Plan end destination</summary>
+          <label class="check"><input type="radio" name="end_kind" value="" checked> Anywhere</label>
+          <label class="check"><input type="radio" name="end_kind" value="subway"> Near a subway station</label>
+          <label class="check"><input type="radio" name="end_kind" value="address"> Near an address</label>
+          <div id="end-address-row" class="row" hidden>
+            <input name="end_address" class="grow" placeholder="e.g. 100 Queen St W" aria-label="End address">
+            <button type="button" id="end-address-btn" class="ghost">Find</button>
+          </div>
+          <p id="end-address-found" class="muted" hidden></p>
+        </details>
+
+        <fieldset>
+          <legend>Who decides changes?</legend>
+          <label class="check"><input type="radio" name="voting_mode" value="suggestion" checked> Me: friends' votes are advice</label>
+          <label class="check"><input type="radio" name="voting_mode" value="democratic"> The group: majority vote wins</label>
+        </fieldset>
+
+        <details class="more">
+          <summary>Advanced settings</summary>
+          <label>Default minutes at each bar <input name="minutes_per_stop" type="number" min="10" max="240" value="30" inputmode="numeric"></label>
+          <label>Max walking in total (min, optional) <input name="max_total_walk_min" type="number" min="1" max="240" placeholder="any" inputmode="numeric"></label>
+          <label>Date (for opening hours) <input name="date" type="date"></label>
+        </details>
+        <button type="submit" class="primary">Suggest crawls</button>
+      </form>
+      <div id="suggestions" aria-live="polite"></div>
+    </section>
+
+    <!-- YOUR CRAWL: map, directions, edit --------------------------------------- -->
+    <section class="screen crawl" id="screen-crawl" hidden aria-label="Your crawl">
+      <div id="no-crawl" class="empty-crawl">
+        <p>You don't have a crawl yet. Plan one and pick the option you like.</p>
+        <a class="button primary" href="#plan">Plan a crawl</a>
+      </div>
+      <div id="crawl-view" class="crawl-view" hidden>
+        <div class="crawl-map-wrap">
+          <div id="crawl-map" class="crawl-map"></div>
+          <button type="button" id="locate-btn" class="ghost small locate" aria-pressed="false">Show me</button>
+        </div>
+        <div class="crawl-panel">
+          <div class="row">
+            <input id="crawl-title" class="grow title-input" placeholder="Name your crawl" aria-label="Crawl name">
+            <label class="time-label">Start <input id="start-time" type="time" value="20:00"></label>
+          </div>
+          <div id="totals" class="totals" hidden></div>
+
+          <nav class="tabs" role="tablist">
+            <button class="tab active" data-tab="route" role="tab" type="button">Directions</button>
+            <button class="tab" data-tab="edit" role="tab" type="button">Edit stops</button>
+          </nav>
+
+          <div class="tab-body" id="tab-route">
+            <ol id="directions" class="directions"></ol>
+          </div>
+
+          <div class="tab-body" id="tab-edit" hidden>
+            <ol id="stops" class="stops"></ol>
+            <section id="swap-panel" class="swap-panel" hidden>
+              <div class="row">
+                <h3 class="grow" id="swap-title">Find a swap</h3>
+                <button id="swap-close" class="ghost small" type="button" aria-label="Close swap">✕</button>
+              </div>
+              <p class="muted">Bars that keep every walk within your limit. The numbers are also on the map: tap one to jump to it here.</p>
+              <div class="row">
+                <label class="time-label">Sort
+                  <select id="swap-sort">
+                    <option value="match">Best match</option>
+                    <option value="closest">Closest to current bar</option>
+                    <option value="walk">Least extra walking</option>
+                  </select>
+                </label>
+                <label class="time-label"><input id="swap-show-all" type="checkbox"> Near misses</label>
+              </div>
+              <div id="swap-kinds" class="chips"></div>
+              <ul id="swap-list" class="results swap-list"></ul>
+            </section>
+            <p id="stops-empty" class="muted">This crawl has no stops left. Add a bar below or plan a new crawl.</p>
+            <details class="more" id="add-bars">
+              <summary>Add another bar</summary>
+              <input id="bar-search" type="search" placeholder="Search bars by name or street" aria-label="Search bars">
+              <ul id="bar-results" class="results"></ul>
+            </details>
+          </div>
+
+          <div class="row actions">
+            <button id="save-btn" class="primary" type="button">Save &amp; share</button>
+            <button id="clear-btn" class="ghost" type="button">Start over</button>
+          </div>
+          <p id="decides-note" class="muted"></p>
+          <div id="share" class="share" hidden></div>
+          <p class="muted small attribution">Map data: <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a>, © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors.</p>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/static/crawlmap.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
