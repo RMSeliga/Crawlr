@@ -52,6 +52,34 @@
             <ol id="rounds" class="rounds"></ol>
           </div>
 
+          <!-- Payments (live.js): only when expense tracking is on -->
+          <div id="live-settle" class="box settle" hidden>
+            <h3>Settle up</h3>
+            <p id="settle-me" class="settle-me"></p>
+            <ul id="transfers" class="transfers"></ul>
+            <p id="settle-note" class="muted small"></p>
+            <details id="balances-box">
+              <summary>Who paid what</summary>
+              <ul id="balances" class="people balances"></ul>
+            </details>
+          </div>
+
+          <div id="live-expenses" class="box" hidden>
+            <h3>Expenses <span id="spent-total" class="count-pill"></span></h3>
+            <form id="expense-form" class="expense-form" autocomplete="off">
+              <div class="row">
+                <label class="money"><span id="expense-cur">$</span>
+                  <input id="expense-amount" type="text" inputmode="decimal" placeholder="0.00" aria-label="Amount" required></label>
+                <input id="expense-note" class="grow" maxlength="60" placeholder="What for? e.g. 3 beers" aria-label="What for">
+              </div>
+              <label class="field">Paid by <select id="expense-payer"></select></label>
+              <div class="field"><span>Split between <button type="button" id="split-all" class="ghost small">All</button></span>
+                <div id="expense-split" class="chips"></div></div>
+              <button class="primary" type="submit">+ Add expense</button>
+            </form>
+            <ul id="expenses" class="expense-list"></ul>
+          </div>
+
           <div class="box">
             <h3>The group <span id="group-total" class="count-pill"></span></h3>
             <ul id="people" class="people"></ul>
@@ -74,7 +102,6 @@
 
           <div id="live-host" class="box organiser" hidden>
             <h3>Host controls</h3>
-            <label class="check"><input id="rounds-on" type="checkbox"> Deal rounds</label>
             <div class="row wrap">
               <button id="reshuffle" class="ghost">Reshuffle rounds</button>
               <button id="end-crawl" class="ghost danger">End crawl</button>
@@ -94,15 +121,24 @@
           </label>
           <label class="check"><input id="allow-suggestions" type="checkbox"> Friends can suggest bars</label>
           <label class="check"><input id="show-attendees" type="checkbox"> Friends can see who's coming</label>
+          <fieldset class="pay-settings">
+            <legend>Payments</legend>
+            <label class="check"><input id="pay-rounds" type="checkbox"> Take turns buying rounds</label>
+            <label class="check"><input id="pay-expenses" type="checkbox"> Track who paid for what</label>
+            <label class="field" id="pay-currency-label">Currency
+              <select id="pay-currency">
+                <option>$</option><option>€</option><option>£</option><option>CHF</option><option>kr</option><option>¥</option><option>zł</option>
+              </select>
+            </label>
+          </fieldset>
           <div class="row wrap">
             <button id="copy-link" class="primary">Copy link for friends</button>
             <a id="edit-in-builder" class="button ghost" href="/">Edit in builder</a>
             <button id="rotate-link" class="ghost danger">Turn off this link</button>
           </div>
           <div id="start-box" class="start-box" hidden>
-            <label class="check"><input id="start-rounds" type="checkbox" checked> Deal rounds when we start</label>
             <button id="start-crawl" class="primary">Start the crawl</button>
-            <p class="muted small">Starting locks in everyone who said "I'm in" and opens the live view for drinks and rounds.</p>
+            <p class="muted small">Starting locks in everyone who said "I'm in" and opens the live view for drinks, rounds and expenses (whichever are on under Payments).</p>
           </div>
         </div>
 

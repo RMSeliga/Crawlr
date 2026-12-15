@@ -107,3 +107,33 @@ body[data-live="ended"] .plan-only { display: none !important; }
 .board { padding-left: 22px; margin: 6px 0 0; }
 .board li { display: flex; justify-content: space-between; padding: 4px 0; }
 #bonus-board h4 { margin: 14px 0 0; }
+
+/* payments: expenses and settle-up */
+.pay-settings { margin: 10px 0; }
+.pay-settings .field { margin: 6px 0 0; }
+.expense-form { display: grid; gap: 4px; }
+.expense-form .field > span { display: flex; align-items: center; justify-content: space-between; }
+.expense-form .chips { margin: 0; }
+.expense-form button.primary { min-height: var(--tap); }
+label.money {
+  display: flex; align-items: center; gap: 6px; flex: 0 0 8.5em;
+  font-weight: 800; font-size: 1.1rem;
+}
+label.money input { min-width: 0; width: 100%; font-size: 16px; font-weight: 700; }
+.grow { flex: 1; min-width: 0; }
+.expense-list, .transfers { list-style: none; padding: 0; margin: 12px 0 0; }
+.expense-list li, .transfers li { display: flex; align-items: center; gap: 8px; padding: 8px 0; min-height: 44px; border-top: 1px solid var(--hair); }
+.expense-list li:first-child, .transfers li:first-child { border-top: 0; }
+.expense-list li.payment { color: var(--muted); }
+.amount { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.amount.plus { color: #127a48; }
+.amount.minus { color: var(--danger); }
+.settle { background: var(--tint-green); }
+.settle-me { font-size: 1.25rem; font-weight: 800; margin: 0 0 6px; }
+.settle-me.minus { color: var(--danger); }
+.transfers li { font-size: 1.02rem; }
+.transfers li.mine { background: var(--accent); margin: 4px -8px; padding: 8px; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); }
+.transfers li.mine + li { border-top: 0; }
+.balances li { flex-wrap: wrap; }
+#balances-box summary { cursor: pointer; font-weight: 700; min-height: var(--tap); display: flex; align-items: center; }
+.rounds input.round-cost { width: 5.5em; min-height: 36px; font-size: 16px; padding: 4px 8px; }
