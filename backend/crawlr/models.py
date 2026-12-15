@@ -85,11 +85,9 @@ class Prefs(BaseModel):
     max_total_walk_min: Optional[float] = None
     kinds: Optional[list[str]] = None  # hard filter: only these kinds (None = any kind)
     vibes: Optional[list[str]] = None  # soft: kinds the user would like; they score higher
-
-    @field_validator("kinds", "vibes")
-    @classmethod
-    def _fold_kinds(cls, v: Optional[list[str]]) -> Optional[list[str]]:
-        return None if v is None else list(dict.fromkeys(normalize_kind(k) for k in v))
+    # Optional split of the ticked vibes, e.g. {"pub": 0.5, "wine_bar": 0.25, "craft_beer": 0.25}:
+    # the crawl aims for about that share of stops of each kind. Implies vibes.
+    vibe_shares: Optional[dict[str, float]] = Field(None, max_length=20)
     start_time: str = "20:00"
     date: Optional[str] = None  # "YYYY-MM-DD" of the crawl, for opening hours; None = today
     minutes_per_stop: int = Field(30, ge=10, le=240)
@@ -100,6 +98,32 @@ class Prefs(BaseModel):
     area_radius_m: float = Field(1500, gt=0, le=20000)
     # Or an area drawn on the map: [[lat, lon], ...], closed automatically. Wins over the circle.
     area_polygon: Optional[list[list[float]]] = Field(None, min_length=3, max_length=500)
+
+    @field_validator("kinds", "vibes")
+    @classmethod
+    def _fold_kinds(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        return None if v is None else list(dict.fromkeys(normalize_kind(k) for k in v))
+
+    @field_validator("vibe_shares")
+    @classmethod
+    def _fold_shares(cls, v: Optional[dict[str, float]]) -> Optional[dict[str, float]]:
+        if not v:
+            return None
+        out: dict[str, float] = {}
+        for k, share in v.items():
+            if share < 0 or share != share:
+                raise ValueError("vibe shares must be zero or more")
+            out[normalize_kind(k)] = out.get(normalize_kind(k), 0.0) + share
+        total = sum(out.values())
+        if total <= 0:
+            return None
+        return {k: share / total for k, share in out.items() if share > 0}
+
+    @model_validator(mode="after")
+    def _shares_imply_vibes(self) -> "Prefs":
+        if self.vibe_shares:
+            self.vibes = list(dict.fromkeys([*(self.vibes or []), *self.vibe_shares]))
+        return self
     start_lat: Optional[float] = None  # optional: start near this point
     start_lon: Optional[float] = None
     end: Optional[EndPref] = None  # optional: finish near a subway station or an address
