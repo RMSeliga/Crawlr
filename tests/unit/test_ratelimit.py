@@ -102,3 +102,14 @@ def test_message():
 
 def test_rule_type():
     assert isinstance(RateLimiter().rules[0], Rule)
+
+
+def test_x_real_ip_only_when_trusted(monkeypatch):
+    from crawlr import config
+
+    r = req("10.0.0.2", **{"x-real-ip": "198.51.100.9", "x-forwarded-for": "1.2.3.4"})
+    monkeypatch.setattr(config, "TRUST_X_REAL_IP", False)
+    assert client_key(r) == "10.0.0.2"  # off (laptop, tests): the header is ignored
+    monkeypatch.setattr(config, "TRUST_X_REAL_IP", True)
+    assert client_key(r) == "198.51.100.9"
+    assert client_key(req("10.0.0.2", **{"x-forwarded-for": "1.2.3.4"})) == "10.0.0.2"  # never X-Forwarded-For

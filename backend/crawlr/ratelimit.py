@@ -63,11 +63,18 @@ EXEMPT = frozenset({"/api/health"})
 
 
 def client_key(request: Request) -> str:
-    """The caller's address. Behind the Cloudflare tunnel every request arrives from this
-    computer, so there the visitor's address comes from Cloudflare's header. IPv6
-    addresses count by their /64 network, since one device can use many of them."""
+    """The caller's address. On a host whose proxy sets X-Real-IP (CRAWLR_TRUST_X_REAL_IP,
+    e.g. Railway) it comes from that header. Behind the Cloudflare tunnel every request
+    arrives from this computer, so there it comes from Cloudflare's header. X-Forwarded-For
+    is never used: callers can add their own entries to it. IPv6 addresses count by their
+    /64 network, since one device can use many of them."""
+    from . import config
+
     host = request.client.host if request.client else ""
-    if host in ("127.0.0.1", "::1", "localhost", "testclient"):
+    real = request.headers.get("x-real-ip", "").strip() if config.TRUST_X_REAL_IP else ""
+    if real:
+        host = real
+    elif host in ("127.0.0.1", "::1", "localhost", "testclient"):
         host = request.headers.get("cf-connecting-ip") or host
     try:
         ip = ipaddress.ip_address(host)

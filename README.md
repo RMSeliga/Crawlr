@@ -106,7 +106,8 @@ OneDrive never syncs thousands of package files or a database mid-write.
 
 `CRAWLR_BAR_PROVIDER`, `CRAWLR_WALK_ROUTER` (`osrm` or `estimate`),
 `CRAWLR_DATA_DIR`, `CRAWLR_CITY_REFRESH_DAYS`, `CRAWLR_MAX_CITY_AREA_KM2`,
-`CRAWLR_PUBLIC_BASE_URL`, `CRAWLR_RATE_LIMITS` (`on` or `off`).
+`CRAWLR_PUBLIC_BASE_URL`, `CRAWLR_RATE_LIMITS` (`on` or `off`),
+`CRAWLR_TRUST_X_REAL_IP` (`1` on Railway, whose proxy sets `X-Real-IP`).
 See `backend/crawlr/config.py`.
 
 ## Sharing a crawl
@@ -130,7 +131,8 @@ card in WhatsApp, iMessage and similar. A crawl with a date also has
 **Add to calendar** (`/c/<slug>/crawl.ics`), in the crawl's local time.
 
 The API and share pages are rate limited per visitor address (behind the
-Cloudflare tunnel, the address Cloudflare reports). The limits are in
+Cloudflare tunnel, the address Cloudflare reports; on Railway, `X-Real-IP` when
+`CRAWLR_TRUST_X_REAL_IP=1`; never `X-Forwarded-For`). The limits are in
 `backend/crawlr/ratelimit.py`: tight for slow or outside-service calls (city
 loading, address search), generous for page views and votes, since friends on
 the same bar Wi-Fi share one address. Static files are never limited. Chat apps and friends can only
