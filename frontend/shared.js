@@ -93,7 +93,7 @@ async function drawMap() {
     if (route.geometry?.length > 1) { line = route.geometry; dashed = route.source !== "osrm"; }
   } catch (_) {}
   if (key !== lastRouteKey) return;
-  L.polyline(line, { color: "#6c3fd1", weight: 5, opacity: 0.8, dashArray: dashed ? "6 8" : null }).addTo(crawlLayer);
+  L.polyline(line, { color: "#111111", weight: 4, opacity: 0.9, dashArray: dashed ? "6 8" : null }).addTo(crawlLayer);
 }
 
 // ------------------------------------------------------------------ render
