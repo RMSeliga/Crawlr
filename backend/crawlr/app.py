@@ -12,10 +12,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, live, planner, sharing, transit
+from . import config, live, planner, roads, sharing, transit
 from .geo import bbox_area_km2
 from .geocode import GeocodeError, search_address, search_cities
-from .models import Bar, City, Crawl, Place, Prefs, Route, Stop, Suggestion, SwapOption
+from .models import Bar, BBox, City, Crawl, Place, Prefs, Road, Route, Stop, Suggestion, SwapOption
 from .providers import BarProviderError, get_provider
 from .routing import get_router
 from .store import Store
@@ -28,6 +28,7 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 app = FastAPI(title="Crawlr", version="0.1.0")
 store = Store(config.DB_PATH)
 router = get_router()
+road_cache = roads.RoadCache(config.ROADS_DIR, roads.get_road_source())
 _load_locks: dict[str, threading.Lock] = {}
 _bars_cache: dict[str, tuple[str, list[Bar]]] = {}  # city_id -> (fetched_at, bars)
 
@@ -211,6 +212,23 @@ def route(req: RouteRequest):
     return router.route([(p[0], p[1]) for p in req.points])
 
 
+@app.get("/api/map/roads", response_model=list[Road])
+def map_roads(south: float, west: float, north: float, east: float):
+    """Streets inside a box, for drawing a crawl's own map. Cached per ~1 km tile, so
+    the first map of an area takes a few seconds and later ones are instant."""
+    if not (-90 <= south < north <= 90 and -180 <= west < east <= 180):
+        raise HTTPException(400, "Bad map area")
+    if bbox_area_km2(south, west, north, east) > 40:
+        raise HTTPException(400, "That area is too big for a crawl map")
+    try:
+        return road_cache.roads(BBox(south=south, west=west, north=north, east=east))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except roads.RoadSourceError as exc:
+        log.warning("Streets for the crawl map failed: %s", exc)
+        raise HTTPException(502, "Couldn't load the streets for this map right now")
+
+
 # --------------------------------------------------------------------------- crawls
 @app.post("/api/crawls", response_model=Crawl)
 def save_crawl(crawl: Crawl):
@@ -236,6 +254,17 @@ app.include_router(live.build_router(lambda: store))
 
 
 # --------------------------------------------------------------------------- frontend
+@app.middleware("http")
+async def revalidate_frontend(request, call_next):
+    """Browsers must check for a newer page, script or stylesheet on every load (cheap:
+    an unchanged file answers 304). Without this they guess a cache lifetime, and after
+    an update can show new HTML with an old stylesheet."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(FRONTEND_DIR / "index.html")

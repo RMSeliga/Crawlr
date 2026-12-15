@@ -18,6 +18,11 @@ OSRM_FOOT_URL = os.environ.get(
     "CRAWLR_OSRM_FOOT_URL", "https://routing.openstreetmap.de/routed-foot/route/v1/foot"
 )
 
+# Streets drawn on the crawl map: "overture" (open data, cached per ~1 km tile) or
+# "none" (route only).
+ROAD_SOURCE = os.environ.get("CRAWLR_ROAD_SOURCE", "overture")
+ROADS_DIR = DATA_DIR / "roads"
+
 # Bars of a city are re-pulled when the cached copy is older than this.
 CITY_REFRESH_DAYS = int(os.environ.get("CRAWLR_CITY_REFRESH_DAYS", "7"))
 

@@ -12,8 +12,10 @@ made-up bars. Four fake friends join, a few drinks are logged, rounds are dealt 
 first stop's are bought, three friends share their location, a few bonuses are set up (two showing,
 two still hidden), and the crawl is at its second stop.
 
-It prints a host link (organiser tools + your own guest spot) and one link per fake
-guest. Open a guest link in a private window to see what friends see.
+It prints a host link (organiser tools + your own guest spot), a link to the same
+crawl in the planner (Crawlr's own map and walking directions), the crawl's join
+code (type it under "Join a crawl" on the home page) and one link per fake guest.
+Open a guest link in a private window to see what friends see.
 """
 from __future__ import annotations
 
@@ -164,6 +166,8 @@ def main() -> None:
         print(f"  {name + ':':15} {base}/c/{slug}?guest={tokens[name]}")
     print(f"  {'Eli (maybe):':15} {base}/c/{slug}?guest={tokens['Eli']}")
     print(f"  {'Link only:':15} {base}/c/{slug}")
+    print(f"\n  Map + directions (organiser): {base}/?crawl={crawl['id']}&share={slug}&edit={share['edit_token']}")
+    print(f"  Join code: {share['join_code']}  (home page {base}/ -> Join a crawl)")
     print("\nOpen guest links in a private window: each browser remembers one person per crawl.")
     print(f"Database: {config.DB_PATH}")
 

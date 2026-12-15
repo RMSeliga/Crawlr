@@ -2,6 +2,9 @@
 
 No accounts. Three kinds of secret, all random and stored only as SHA-256 hashes:
   * the share slug, the public link id (``/c/<slug>``), anyone with it can view;
+  * the join code, a short code (``ABCD-EFGH``) friends can type on the home page
+    instead of opening the link; it only ever reveals the slug, and wrong guesses
+    are rate limited, so codes can't be enumerated;
   * the organiser's edit token, sent as ``X-Edit-Token``;
   * a friend's guest token, sent as ``X-Guest-Token`` and kept in their browser.
 
@@ -20,6 +23,9 @@ import json
 import logging
 import secrets
 import sqlite3
+import threading
+import time
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, Optional
@@ -52,6 +58,7 @@ CREATE TABLE IF NOT EXISTS shares (
     voting_mode TEXT NOT NULL DEFAULT 'suggestion',
     allow_suggestions INTEGER NOT NULL DEFAULT 1,
     show_attendees INTEGER NOT NULL DEFAULT 1,
+    join_code TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -115,6 +122,7 @@ class ShareInfo(ShareSettings):
     crawl_id: str
     slug: str
     url: str
+    join_code: Optional[str] = None
     edit_token: Optional[str] = None  # only returned when the share is created
     updated_at: str
 
@@ -144,6 +152,12 @@ class ShareStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as con:
             con.executescript(SCHEMA)
+            # Databases from before join codes: add the column and give every link a code.
+            if "join_code" not in {r["name"] for r in con.execute("PRAGMA table_info(shares)")}:
+                con.execute("ALTER TABLE shares ADD COLUMN join_code TEXT")
+            con.execute("CREATE UNIQUE INDEX IF NOT EXISTS shares_join_code ON shares(join_code)")
+            for r in con.execute("SELECT crawl_id FROM shares WHERE join_code IS NULL").fetchall():
+                set_join_code(con, r["crawl_id"])
 
     @contextmanager
     def conn(self):
@@ -160,6 +174,85 @@ class ShareStore:
 def new_slug() -> str:
     """The public link id: 128 random bits, so links can't be guessed or enumerated."""
     return secrets.token_urlsafe(16)
+
+
+# No 0/O, 1/I/L: easy to read out and type. 31^8 is about 850 billion codes.
+JOIN_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+JOIN_LEN = 8
+
+
+def new_join_code() -> str:
+    return "".join(secrets.choice(JOIN_ALPHABET) for _ in range(JOIN_LEN))
+
+
+def normalize_join_code(text: str) -> str | None:
+    """'abcd efgh', 'ABCD-EFGH' -> 'ABCDEFGH'; None when it can't be a code."""
+    code = "".join(ch for ch in text.upper() if ch.isalnum())
+    if len(code) != JOIN_LEN or any(ch not in JOIN_ALPHABET for ch in code):
+        return None
+    return code
+
+
+def format_join_code(code: str | None) -> str | None:
+    return f"{code[:4]}-{code[4:]}" if code else None
+
+
+def set_join_code(con, crawl_id: str) -> None:
+    for _ in range(5):
+        try:
+            con.execute("UPDATE shares SET join_code = ? WHERE crawl_id = ?", (new_join_code(), crawl_id))
+            return
+        except sqlite3.IntegrityError:  # a clash among 850 billion codes: just draw again
+            continue
+    raise RuntimeError("Could not make a join code")
+
+
+class JoinLimiter:
+    """Caps wrong join codes per client (and overall), so codes can't be guessed."""
+
+    def __init__(self, per_client: int = 10, overall: int = 200, window_s: float = 600) -> None:
+        self.per_client, self.overall, self.window = per_client, overall, window_s
+        self._misses: dict[str, deque] = {}
+        self._all: deque = deque()
+        self._lock = threading.Lock()
+
+    def _trim(self, q: deque, now: float) -> None:
+        while q and now - q[0] > self.window:
+            q.popleft()
+
+    def blocked(self, client: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            q = self._misses.get(client, deque())
+            self._trim(q, now)
+            self._trim(self._all, now)
+            return len(q) >= self.per_client or len(self._all) >= self.overall
+
+    def miss(self, client: str) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._misses.setdefault(client, deque()).append(now)
+            self._all.append(now)
+            if len(self._misses) > 10_000:  # forget idle clients
+                for key in [k for k, q in self._misses.items() if not q or now - q[-1] > self.window]:
+                    del self._misses[key]
+
+    def reset(self) -> None:
+        with self._lock:
+            self._misses.clear()
+            self._all.clear()
+
+
+JOIN_LIMITER = JoinLimiter()
+
+
+def client_key(request: Request) -> str:
+    """The caller's address. Behind the Cloudflare tunnel every request arrives from this
+    computer, so there the visitor's address comes from Cloudflare's header."""
+    host = request.client.host if request.client else ""
+    if host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return request.headers.get("cf-connecting-ip") or host
+    return host
 
 
 def can_read_crawl(db_path: Path, crawl_id: str, edit_token: str | None) -> bool:
@@ -256,6 +349,7 @@ def build_router(get_store, get_router) -> APIRouter:
     def info(row, request: Request, edit_token: str | None = None) -> ShareInfo:
         return ShareInfo(
             crawl_id=row["crawl_id"], slug=row["slug"], url=f"{base_url(request)}/c/{row['slug']}",
+            join_code=format_join_code(row["join_code"]),
             voting_mode=row["voting_mode"], allow_suggestions=bool(row["allow_suggestions"]),
             show_attendees=bool(row["show_attendees"]), edit_token=edit_token, updated_at=row["updated_at"],
         )
@@ -383,6 +477,7 @@ def build_router(get_store, get_router) -> APIRouter:
                 show_attendees=bool(row["show_attendees"]),
             ).model_dump(),
             "slug": row["slug"],
+            "join_code": format_join_code(row["join_code"]),
             "updated_at": row["updated_at"],
             "organiser": organiser,
             "counts": counts,
@@ -425,6 +520,7 @@ def build_router(get_store, get_router) -> APIRouter:
                 (crawl_id, new_slug(), _hash(token), settings.voting_mode,
                  int(settings.allow_suggestions), int(settings.show_attendees), now, now),
             )
+            set_join_code(con, crawl_id)
             row = share_row(con, crawl_id=crawl_id)
             return info(row, request, edit_token=token)
 
@@ -441,6 +537,7 @@ def build_router(get_store, get_router) -> APIRouter:
                                 (int(value) if isinstance(value, bool) else value, crawl_id))
             if patch.rotate_link:
                 con.execute("UPDATE shares SET slug = ? WHERE crawl_id = ?", (new_slug(), crawl_id))
+                set_join_code(con, crawl_id)  # the old code stops working with the old link
             touch(con, crawl_id)
             row = share_row(con, crawl_id=crawl_id)
             apply_democracy(con, row)  # switching to democratic acts on votes already cast
@@ -476,6 +573,25 @@ def build_router(get_store, get_router) -> APIRouter:
         return {"ok": True}
 
     # ---- friends ------------------------------------------------------------
+    # ---- join with a code ---------------------------------------------------
+    limiter = JOIN_LIMITER
+
+    @api.get("/api/join/{code}")
+    def join_with_code(code: str, request: Request):
+        """A join code typed on the home page -> the crawl's link."""
+        who = client_key(request)
+        if limiter.blocked(who):
+            raise HTTPException(429, "Too many wrong codes. Wait a few minutes, or ask for the link instead")
+        norm = normalize_join_code(code)
+        row = None
+        if norm:
+            with shares().conn() as con:
+                row = con.execute("SELECT slug FROM shares WHERE join_code = ?", (norm,)).fetchone()
+        if not row:
+            limiter.miss(who)
+            raise HTTPException(404, "No crawl has that code. Check it with whoever invited you")
+        return {"slug": row["slug"], "path": f"/c/{row['slug']}"}
+
     @api.get("/api/shared/{slug}")
     def shared(slug: str, x_guest_token: Optional[str] = Header(None), x_edit_token: Optional[str] = Header(None)):
         with shares().conn() as con:
