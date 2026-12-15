@@ -16,7 +16,7 @@ from .base import BarProviderError
 
 OVERPASS_URL = os.environ.get("CRAWLR_OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 AMENITIES = ("bar", "pub", "nightclub", "biergarten")
-KIND_MAP = {"bar": "bar", "pub": "pub", "nightclub": "nightclub", "biergarten": "beer_bar"}
+KIND_MAP = {"bar": "bar", "pub": "pub", "nightclub": "nightclub", "biergarten": "craft_beer"}
 
 
 class OverpassProvider:

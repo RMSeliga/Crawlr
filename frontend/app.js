@@ -4,18 +4,19 @@
 "use strict";
 
 const KINDS = {
-  bar: { label: "Bar", color: "#6c3fd1" },
-  pub: { label: "Pub", color: "#b5651d" },
-  cocktail_bar: { label: "Cocktail bar", color: "#d6336c" },
-  wine_bar: { label: "Wine bar", color: "#8e1b3f" },
-  sports_bar: { label: "Sports bar", color: "#1c7ed6" },
-  beer_bar: { label: "Beer bar", color: "#e8a317" },
-  brewery: { label: "Brewery", color: "#c08b0f" },
-  nightclub: { label: "Nightclub", color: "#212529" },
-  lounge: { label: "Lounge", color: "#5f3dc4" },
-  dive_bar: { label: "Dive bar", color: "#495057" },
-  lgbtq_bar: { label: "LGBTQ+ bar", color: "#e64980" },
+  bar: { label: "Local bar", color: "#6c3fd1", desc: "Everyday bars with no set style." },
+  pub: { label: "Pub", color: "#b5651d", desc: "Pubs and taverns: pints on tap, often pub food." },
+  cocktail_bar: { label: "Cocktail bar", color: "#d6336c", desc: "Mixed drinks, usually dimmer and dressier." },
+  wine_bar: { label: "Wine bar", color: "#8e1b3f", desc: "Wine by the glass, often small plates." },
+  craft_beer: { label: "Craft beer", color: "#e8a317", desc: "Breweries, taprooms and beer bars." },
+  bar_grill: { label: "Bar & grill", color: "#2b8a3e", desc: "Bars that double as restaurants." },
+  sports_bar: { label: "Sports bar", color: "#1c7ed6", desc: "Big screens with the game on." },
+  nightclub: { label: "Nightclub", color: "#212529", desc: "Late, loud, with a dance floor." },
+  lounge: { label: "Lounge", color: "#5f3dc4", desc: "Lounges, karaoke and hookah bars." },
+  dive_bar: { label: "Dive bar", color: "#495057", desc: "Cheap and no-frills." },
+  lgbtq_bar: { label: "LGBTQ+ bar", color: "#e64980", desc: "LGBTQ+ bars and clubs." },
 };
+KINDS.beer_bar = KINDS.brewery = KINDS.craft_beer; // older saved crawls
 const kindLabel = (k) => (KINDS[k] || { label: k || "Bar" }).label;
 const kindColor = (k) => (KINDS[k] || { color: "#6c3fd1" }).color;
 
@@ -717,13 +718,18 @@ function renderKindChips() {
   const box = $("#kind-chips");
   const ticked = new Set([...box.querySelectorAll("input:checked")].map((i) => i.value));
   box.innerHTML = "";
-  for (const k of Object.keys(KINDS).filter((k) => present.has(k))) {
+  const shown = Object.keys(KINDS).filter((k) => present.has(k)); // old aliases never reach here: the server folds them
+  for (const k of shown) {
     const label = document.createElement("label");
     label.className = "chip" + (ticked.has(k) ? " on" : "");
+    label.title = KINDS[k].desc; // hover help on desktop; phones use the "?" list
     label.innerHTML = `<input type="checkbox" value="${k}" ${ticked.has(k) ? "checked" : ""}><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}`;
     label.querySelector("input").onchange = (e) => label.classList.toggle("on", e.target.checked);
     box.appendChild(label);
   }
+  // The "?" next to Vibe lists what each shown kind means (works on tap, so phones get it too).
+  $("#vibe-tip").innerHTML = '<dl class="kind-help">' + shown.map((k) =>
+    `<dt><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}</dt><dd>${esc(KINDS[k].desc)}</dd>`).join("") + "</dl>";
 }
 
 /** Preferences shared by suggestions and swaps, read from the plan form. */
@@ -735,7 +741,6 @@ function planningPrefs() {
     max_total_walk_min: f.max_total_walk_min.value ? Number(f.max_total_walk_min.value) : null,
     start_time: f.start_time.value || "20:00",
     minutes_per_stop: defaultStay(),
-    variety: Number(f.variety.value),
     vibes: ticked.length ? ticked : null,
     kinds: ticked.length && f.strict_kinds.checked ? ticked : null,
   };
@@ -938,7 +943,7 @@ function renderAreaHint(m = null) {
   const hint = $("#area-hint");
   if (m === "shape") hint.innerHTML = "Trace around the area with your finger or mouse. Let go to finish.";
   else if (m === "circle") hint.innerHTML = "Press in the middle of the area and drag outwards. Let go to finish.";
-  else if (state.drawnArea) hint.innerHTML = "<b>Area set.</b> Crawlr will only use bars inside it. Draw again to change it.";
+  else if (state.drawnArea) hint.innerHTML = "<b>Area set.</b> Only bars inside it are used. Draw again to change it.";
   else hint.innerHTML = "Drag to move the map; pinch or scroll to zoom. Then tap <b>Draw a shape</b> and trace your area, or <b>Circle</b> and drag out from the middle.";
 }
 
@@ -1110,7 +1115,7 @@ $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
     setDrawMode(b.getAttribute("aria-pressed") === "true" ? null : b.dataset.draw);
   }));
   $("#area-clear").addEventListener("click", () => { state.drawnArea = null; setDrawMode(null); areaMap?.update({ area: null }); });
-  // The "?" next to Mix it up: tap or click to open, again or anywhere else to close.
+  // "?" tip buttons: tap or click to open, again or anywhere else to close.
   document.querySelectorAll(".tip").forEach((tip) => {
     const text = document.getElementById(tip.getAttribute("aria-controls"));
     tip.addEventListener("click", (e) => { e.stopPropagation(); const open = text.hidden; text.hidden = !open; tip.setAttribute("aria-expanded", String(open)); });

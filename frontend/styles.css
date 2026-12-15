@@ -468,3 +468,9 @@ body.dragging-number, body.dragging-number * { cursor: ew-resize !important; use
 .map-menu li + li { border-top: 1px solid var(--hair); }
 .map-menu li button { width: 100%; min-height: var(--tap); display: grid; gap: 2px; text-align: left; padding: 10px 12px; border: 0; background: none; cursor: pointer; font-weight: 700; }
 .map-menu li button:hover, .map-menu li button:active { background: var(--tint-yellow); }
+
+/* "?" list of bar kinds under Vibe */
+.kind-help { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; align-items: baseline; }
+.kind-help dt { display: flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap; }
+.kind-help dd { margin: 0; }
+@media (max-width: 420px) { .kind-help { grid-template-columns: 1fr; gap: 2px; } .kind-help dd { margin-bottom: 6px; } }
