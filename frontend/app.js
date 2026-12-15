@@ -197,6 +197,7 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
     focusStop(i);
   },
   onNearby: (i) => barInfo(crawlBars(), state.nearby[i], insertStop),
+  onStopRemove: (i) => removeStop(i),
   onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
   onEdgeMenu: (leg) => edgeMenu(crawlBars(), state.nearby, leg, insertStop, nearbyBars().length > 0),
   onExtra: (i) => {
@@ -481,10 +482,68 @@ function moveStop(i, delta) {
 }
 
 function removeStop(i) {
+  const bar = state.crawl.stops[i]?.bar;
+  if (!bar) return;
   closeSwap();
+  closeMapMenu();
+  const before = { stops: state.crawl.stops.slice(), id: state.crawl.id };
   state.crawl.stops.splice(i, 1);
   state.crawl.id = null;
   crawlChanged({ fit: true });
+  toast(`Removed ${bar.name}`, () => {
+    Object.assign(state.crawl, before);
+    crawlChanged({ fit: true });
+  });
+}
+
+/** A short note at the bottom of the screen, with an Undo button when undo is given. */
+let toastTimer = null;
+function toast(msg, undo = null, ms = 6000) {
+  document.getElementById("toast")?.remove();
+  clearTimeout(toastTimer);
+  const el = document.createElement("div");
+  el.id = "toast";
+  el.className = "toast";
+  el.setAttribute("role", "status");
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Undo</button>' : ""}`;
+  if (undo) el.querySelector("button").onclick = () => { el.remove(); clearTimeout(toastTimer); undo(); };
+  document.body.appendChild(el);
+  toastTimer = setTimeout(() => el.remove(), ms);
+}
+
+/** Phones: swipe a stop left to remove it, past a third of its width (a red "Remove" shows behind). */
+function swipeToRemove(li, onRemove) {
+  let sw = null;
+  const reset = () => { li.classList.remove("swiping", "swipe-armed"); li.style.removeProperty("--dx"); };
+  li.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" || e.target.closest("input")) return;
+    sw = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, on: false };
+  });
+  li.addEventListener("pointermove", (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // scrolling
+      if (dx > -12) return;
+      sw.on = true;
+      li.setPointerCapture(e.pointerId);
+      li.classList.add("swiping");
+    }
+    sw.dx = Math.min(0, dx);
+    li.style.setProperty("--dx", `${sw.dx}px`);
+    li.classList.toggle("swipe-armed", -sw.dx > li.offsetWidth / 3);
+  });
+  const end = (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const go = sw.on && e.type === "pointerup" && -sw.dx > li.offsetWidth / 3;
+    sw = null;
+    if (!go) { reset(); return; }
+    li.classList.add("gone");
+    li.style.setProperty("--dx", `${-li.offsetWidth}px`);
+    setTimeout(onRemove, 170);
+  };
+  li.addEventListener("pointerup", end);
+  li.addEventListener("pointercancel", end);
 }
 
 let routeSeq = 0;
@@ -634,6 +693,7 @@ function renderStops() {
     up.onclick = () => moveStop(i, -1);
     down.onclick = () => moveStop(i, 1);
     rm.onclick = () => removeStop(i);
+    swipeToRemove(li, () => removeStop(i));
     li.querySelector(".name").onclick = () => focusStop(i);
     li.querySelector("input").onchange = (ev) => {
       s.stay_min = Math.max(5, Number(ev.target.value) || defaultStay());
@@ -1081,7 +1141,7 @@ function renderSuggestions() {
       <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted sug-sum"></span></div>
       ${sug.where ? `<p class="sug-where">${esc(sug.where)}</p>` : ""}
       <div class="sug-map-wrap"><div class="sug-map"></div><div class="sug-filter"></div></div>
-      <p class="muted small sug-tip" hidden>Tap a dot to see the bar, or a walk to add one. Two fingers move the map.</p>
+      <p class="muted small sug-tip" hidden>Tap a dot to see the bar, or a walk to add one. Hold a numbered stop to remove it. Two fingers move the map.</p>
       <div class="sug-body"></div>
       <button type="button" class="primary use">Use this crawl</button>`;
     card.querySelector(".use").onclick = () => useSuggestion(i);
@@ -1099,6 +1159,7 @@ function renderSuggestions() {
       onNearby: (n) => barInfo(stopBars(), p.nearby[n], add),
       onEdgeDrop: (leg, n) => add(p.nearby[n], leg + 1),
       onEdgeMenu: (leg) => edgeMenu(stopBars(), p.nearby, leg, add),
+      onStopRemove: (n) => removeFromSuggestion(i, n),
     });
     previews.push(p);
     drawSuggestion(i, { refit: true });
@@ -1114,9 +1175,9 @@ function drawSuggestion(i, { refit = false } = {}) {
   p.card.querySelector(".sug-body").innerHTML = `
     <ol>${sug.stops.map((s) => `<li><b>${esc(s.bar.name)}</b> <span class="muted">${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}${s.walk_min_from_prev != null ? ` · 🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev))} min` : ""}</span></li>`).join("")}</ol>
     ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
-    ${sug.added?.length
+    ${sug.added?.length || sug.removed?.length
     // The planner's reasons describe the option as suggested, so an edited one shows what changed instead.
-    ? `<p class="sug-added">You added ${esc(sug.added.join(", "))}. Times and walks are estimates until you use this crawl.</p>`
+    ? `<p class="sug-added">${[sug.added?.length && `You added ${esc(sug.added.join(", "))}.`, sug.removed?.length && `You removed ${esc(sug.removed.join(", "))}.`].filter(Boolean).join(" ")} Times and walks are estimates until you use this crawl.</p>`
     : `<ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`}`;
   const stops = sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: s.bar.name }));
   const all = barsNear(sug.stops.map((s) => s.bar), PREVIEW_NEARBY_M, 60);
@@ -1144,15 +1205,35 @@ function addToSuggestion(i, bar, pos) {
   setStatus(`Added ${bar.name} to option ${i + 1} as stop ${pos + 1}.`, "info", 3000);
 }
 
+/** Take stop n out of one option (an option keeps at least 2 bars), with undo. */
+function removeFromSuggestion(i, n) {
+  const sug = state.suggestions[i], stop = sug.stops[n];
+  if (!stop) return;
+  if (sug.stops.length <= 2) { toast("A crawl needs at least 2 bars."); return; }
+  const before = structuredClone(sug);
+  const start = sug.stops[0].arrive_at || $("#start-time")?.value || "20:00";
+  sug.stops.splice(n, 1);
+  const name = stop.bar.name;
+  if (sug.added?.includes(name)) sug.added = sug.added.filter((x) => x !== name);
+  else (sug.removed ||= []).push(name);
+  retimeSuggestion(sug, n, start, { removed: true });
+  drawSuggestion(i, { refit: true });
+  toast(`Removed ${name} from option ${i + 1}`, () => {
+    state.suggestions[i] = before;
+    drawSuggestion(i, { refit: true });
+  });
+}
+
 /** After stop pos went in: estimate the walks next to it (straight line x1.3 at 80 m/min,
     as the planner estimates) and shift every arrival and leaving time. */
-function retimeSuggestion(sug, pos, start) {
+function retimeSuggestion(sug, pos, start, { removed = false } = {}) {
   const st = sug.stops;
   const walkMin = (a, b) => (haversine(a.lat, a.lon, b.lat, b.lon) * 1.3) / 80;
-  for (const k of [pos, pos + 1]) {
+  // Inserting at pos changes the walks into pos and pos + 1; removing changes the one into pos.
+  for (const k of removed ? [pos] : [pos, pos + 1]) {
     if (st[k]) st[k].walk_min_from_prev = k ? walkMin(st[k - 1].bar, st[k].bar) : null;
   }
-  if (sug.end_leg && pos === st.length - 1) sug.end_leg.walk_min = walkMin(st[pos].bar, sug.end_leg);
+  if (sug.end_leg && pos >= st.length - (removed ? 0 : 1)) sug.end_leg.walk_min = walkMin(st[st.length - 1].bar, sug.end_leg);
   let t = toMin(start);
   st.forEach((s, k) => {
     const stay = s.arrive_at && s.leave_at ? ((toMin(s.leave_at) - toMin(s.arrive_at) + 1440) % 1440) || defaultStay() : defaultStay();

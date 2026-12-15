@@ -51,7 +51,7 @@ const CrawlMap = (() => {
   }
 
   function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true,
-    cooperative = false, onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null } = {}) {
+    cooperative = false, onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null, onStopRemove = null } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
     const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
@@ -345,12 +345,45 @@ const CrawlMap = (() => {
       });
       data.stops.forEach((s, i) => {
         const g = mark(s.lat, s.lon, "cm-stop" + (s.active ? " cm-active" : ""), `<circle r="13"/><text class="cm-num" dy="0.35em" text-anchor="middle">${i + 1}</text><text class="cm-pin-name" x="18" dy="0.35em"></text>`,
-          onStop && (() => onStop(i)), s.name);
+          onStop && (() => { if (Date.now() > noClickUntil) onStop(i); }), s.name);
         g.querySelector(".cm-pin-name").textContent = s.name || "";
+        if (onStopRemove) armStopRemove(g, i);
       });
       if (data.me) mark(data.me.lat, data.me.lon, "cm-me", `<circle class="cm-me-halo" r="16"/><circle r="7"/>`, null, "You are here");
       if (data.estimated && !data.preview) note.textContent = "Street routing unavailable: straight lines between stops";
     }
+
+    // ---- removing a stop: press and hold a pin (right-click with a mouse), then tap its × ----
+    let noClickUntil = 0; // the tap that ends a hold isn't also a tap on the pin
+    function showStopX(g, i) {
+      gMarks.querySelector(".cm-stop-x")?.remove();
+      const x = el("g", { class: "cm-stop-x", role: "button", tabindex: 0, transform: "translate(13 -13)" }, g);
+      x.innerHTML = `<circle r="10"/><path d="M-3.5 -3.5L3.5 3.5M3.5 -3.5L-3.5 3.5"/>`;
+      el("title", {}, x).textContent = `Remove ${data.stops[i]?.name || "this stop"}`;
+      const remove = (ev) => { ev.stopPropagation(); gMarks.querySelector(".cm-stop-x")?.remove(); onStopRemove(i); };
+      x.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      x.addEventListener("click", remove);
+      x.addEventListener("keydown", (ev) => { if (ev.key === "Enter") remove(ev); });
+      noClickUntil = Date.now() + 700;
+      navigator.vibrate?.(15);
+    }
+    function armStopRemove(g, i) {
+      let hold = null, x0 = 0, y0 = 0;
+      const stop = () => { clearTimeout(hold); hold = null; };
+      g.addEventListener("contextmenu", (ev) => { ev.preventDefault(); ev.stopPropagation(); stop(); showStopX(g, i); });
+      g.addEventListener("pointerdown", (ev) => {
+        if (ev.pointerType === "mouse") return;
+        x0 = ev.clientX; y0 = ev.clientY;
+        stop();
+        hold = setTimeout(() => { hold = null; showStopX(g, i); }, 500);
+      });
+      g.addEventListener("pointermove", (ev) => { if (hold && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) stop(); });
+      g.addEventListener("pointerup", stop);
+      g.addEventListener("pointercancel", stop);
+    }
+    svg.addEventListener("pointerdown", (ev) => {
+      if (!ev.target.closest(".cm-stop-x") && Date.now() > noClickUntil) gMarks.querySelector(".cm-stop-x")?.remove();
+    }, true);
 
     function drawArea(area, preview = false) {
       gArea.innerHTML = "";
