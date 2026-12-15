@@ -145,6 +145,7 @@ class Suggestion(BaseModel):
     score: float
     reasons: list[str] = Field(default_factory=list)
     end_leg: Optional[EndLeg] = None
+    where: Optional[str] = None  # e.g. "Trinity Bellwoods, near Queen St W & Ossington Ave"
 
 
 class SwapOption(BaseModel):

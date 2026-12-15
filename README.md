@@ -43,7 +43,10 @@ Cloudflare account and a domain. Close the window to take Crawlr offline.
 The first time a city is planned in, Crawlr pulls its bars from open map data
 (about 15 to 30 seconds); after that they are cached and refreshed when older than
 7 days. Streets for the crawl map are pulled the same way, about 1 km square at a
-time (a few seconds the first time an area is drawn, instant after that).
+time (a few seconds the first time an area is drawn, instant after that). The
+draw-your-area map also gets a city overview (major roads, the lake and rivers,
+neighbourhood names), fetched once per city in about 15 seconds and then cached; the same
+data names where each suggested crawl is ("Trinity-Bellwoods, near Dundas St W & Ossington Ave").
 
 Run the tests:
 
@@ -67,6 +70,7 @@ GitHub Actions runs both suites as parallel jobs on every push and pull request.
 | City lookup | `backend/crawlr/geocode.py` | OpenStreetMap Nominatim, no key |
 | Walking routes | `backend/crawlr/routing.py` | Free OSRM foot router, falls back to a straight-line estimate |
 | Walking directions | `backend/crawlr/directions.py` | Turns OSRM's steps into sentences; compass headings when only the estimate is available |
+| City overview | `backend/crawlr/overview.py` | Overture major roads, water and neighbourhoods, one JSON per city in `%USERPROFILE%\.crawlr\data\overview` |
 | Streets for the map | `backend/crawlr/roads.py` | Overture Maps transportation data via DuckDB, cached per ~1 km tile in `%USERPROFILE%\.crawlr\data\roads` |
 | Suggestions | `backend/crawlr/planner.py` | Pure functions: `suggest_crawls`, `suggest_swaps`, `clusters`, `dedupe_bars` |
 | Opening hours | `backend/crawlr/hours.py` | Reads OSM-style `opening_hours`; unknown hours score neutral |
