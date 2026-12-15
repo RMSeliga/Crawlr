@@ -254,6 +254,17 @@ app.include_router(live.build_router(lambda: store))
 
 
 # --------------------------------------------------------------------------- frontend
+@app.middleware("http")
+async def revalidate_frontend(request, call_next):
+    """Browsers must check for a newer page, script or stylesheet on every load (cheap:
+    an unchanged file answers 304). Without this they guess a cache lifetime, and after
+    an update can show new HTML with an old stylesheet."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(FRONTEND_DIR / "index.html")

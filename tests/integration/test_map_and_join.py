@@ -83,3 +83,9 @@ def test_links_made_before_join_codes_get_one(tmp_path):
     with sharing.ShareStore(db).conn() as c:
         code = c.execute("SELECT join_code FROM shares").fetchone()["join_code"]
     assert sharing.normalize_join_code(code) == code
+
+
+def test_frontend_files_are_revalidated(client):
+    # Otherwise a browser can keep an old stylesheet after an update.
+    for path in ("/", "/static/styles.css", "/static/app.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
