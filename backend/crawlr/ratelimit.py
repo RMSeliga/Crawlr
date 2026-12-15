@@ -58,6 +58,10 @@ RULES: list[Rule] = [
 ]
 
 
+# Never limited: the host's health check calls this every few seconds.
+EXEMPT = frozenset({"/api/health"})
+
+
 def client_key(request: Request) -> str:
     """The caller's address. Behind the Cloudflare tunnel every request arrives from this
     computer, so there the visitor's address comes from Cloudflare's header. IPv6
@@ -86,6 +90,8 @@ class RateLimiter:
         self._lock = threading.Lock()
 
     def rule_for(self, method: str, path: str) -> Optional[Rule]:
+        if path in EXEMPT:
+            return None
         return next((r for r in self.rules if r.matches(method, path)), None)
 
     def _take(self, key: tuple[str, str], limit: int, window_s: float, now: float) -> float:

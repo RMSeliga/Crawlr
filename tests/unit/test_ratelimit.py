@@ -35,6 +35,7 @@ def test_rules_by_path_and_method():
     assert name("GET", "/c/slug") == "read"
     assert name("GET", "/static/app.js") is None
     assert name("GET", "/") is None
+    assert name("GET", "/api/health") is None
 
 
 def test_bucket_allows_a_burst_then_refills(monkeypatch):
