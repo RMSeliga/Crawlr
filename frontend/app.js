@@ -770,7 +770,8 @@ function renderSplit() {
   const usable = ticked.length >= 2 && ticked.length <= splitStops();
   wrap.hidden = !usable;
   note.hidden = ticked.length <= splitStops();
-  note.textContent = "More kinds than stops: you'll get a mix of these.";
+  note.textContent = `You picked ${ticked.length} kinds for ${splitStops()} stops, so the stops come from these in any mix. `
+    + "Add a stop or untick a kind to set how much of each.";
   if (!usable) { split.kinds = []; return; }
   const same = ticked.length === split.kinds.length && ticked.every((k) => split.kinds.includes(k));
   if (!same || split.kinds.some((k) => split.shares[k] < splitMin())) evenSplit(ticked);
