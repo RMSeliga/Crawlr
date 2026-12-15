@@ -197,9 +197,9 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
     if (el && !$("#tab-route").hidden) { el.scrollIntoView({ behavior: "smooth", block: "center" }); flash(el); }
     focusStop(i);
   },
-  onNearby: (i) => nearbyMenu(i),
+  onNearby: (i) => nearbyMenu(crawlBars(), state.nearby[i], insertStop),
   onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
-  onEdgeMenu: (leg, x, y) => edgeMenu(leg, x, y),
+  onEdgeMenu: (leg) => edgeMenu(crawlBars(), state.nearby, leg, insertStop, nearbyBars().length > 0),
   onExtra: (i) => {
     const li = $("#swap-list").children[i];
     if (li) { li.scrollIntoView({ behavior: "smooth", block: "center" }); flash(li); }
@@ -263,15 +263,14 @@ async function loadRoads() {
 }
 
 // ------------------------------------------------------------------ add bars from the map
+// The crawl map and the "Pick a crawl" previews share these: each passes its own stops
+// (as bars) and a function that adds a bar at a position.
+const crawlBars = () => state.crawl.stops.map((s) => s.bar);
+
 /** Other bars close to the crawl, shown as small dots you can add. */
 function nearbyBars() {
-  const stops = state.crawl.stops;
-  if (stops.length < 1 || state.swap || !state.bars.length) return [];
-  const inCrawl = new Set(stops.map((s) => s.bar_id));
-  const near = (b) => Math.min(...stops.map((s) => haversine(s.bar.lat, s.bar.lon, b.lat, b.lon)));
-  return state.bars.filter((b) => !inCrawl.has(b.id))
-    .map((b) => ({ b, d: near(b) })).filter((x) => x.d < 600)
-    .sort((x, y) => x.d - y.d).slice(0, 120).map((x) => ({ ...x.b }));
+  if (state.swap) return [];
+  return barsNear(crawlBars());
 }
 
 // One key per kind, so older aliases (beer_bar, brewery) filter with craft beer.
@@ -335,9 +334,19 @@ $("#nearby-filter-panel").addEventListener("click", (e) => {
 document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#nearby-filter")) toggleNearbyPanel(false); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleNearbyPanel(false); });
 
-/** Extra walking (metres, straight line) if bar goes in at position pos. */
-function detour(bar, pos) {
-  const st = state.crawl.stops, a = st[pos - 1]?.bar, b = st[pos]?.bar;
+/** Bars within radius metres of any of stopBars (and not one of them), closest first. */
+function barsNear(stopBars, radius = 600, max = 120) {
+  if (!stopBars.length || !state.bars.length) return [];
+  const inCrawl = new Set(stopBars.map((b) => b.id));
+  const near = (b) => Math.min(...stopBars.map((s) => haversine(s.lat, s.lon, b.lat, b.lon)));
+  return state.bars.filter((b) => !inCrawl.has(b.id))
+    .map((b) => ({ b, d: near(b) })).filter((x) => x.d < radius)
+    .sort((x, y) => x.d - y.d).slice(0, max).map((x) => ({ ...x.b }));
+}
+
+/** Extra walking (metres, straight line) if bar goes in at position pos of stopBars. */
+function detour(stopBars, bar, pos) {
+  const a = stopBars[pos - 1], b = stopBars[pos];
   const d = (p, q) => haversine(p.lat, p.lon, q.lat, q.lon);
   if (a && b) return d(a, bar) + d(bar, b) - d(a, b);
   return d(a || b, bar);
@@ -352,22 +361,23 @@ function insertStop(bar, pos) {
   crawlChanged();
 }
 
-const stopName = (i) => state.crawl.stops[i]?.bar.name;
 const fmtExtra = (m) => (m < 40 ? "on the way" : `+${Math.max(1, Math.round((m * 1.3) / 80))} min walking`);
 
-function nearbyMenu(i) {
-  const bar = state.nearby[i];
-  const n = state.crawl.stops.length;
-  const options = Array.from({ length: n + 1 }, (_, pos) => ({ pos, extra: detour(bar, pos) })).sort((a, b) => a.extra - b.extra);
-  const label = (pos) => (pos === 0 ? `First, before ${stopName(0)}` : pos === n ? `Last, after ${stopName(n - 1)}` : `Between ${stopName(pos - 1)} and ${stopName(pos)}`);
+/** "Add this bar?" with the three positions that add the least walking. */
+function nearbyMenu(stopBars, bar, add) {
+  if (!bar) return;
+  const n = stopBars.length, name = (i) => stopBars[i]?.name;
+  const options = Array.from({ length: n + 1 }, (_, pos) => ({ pos, extra: detour(stopBars, bar, pos) })).sort((a, b) => a.extra - b.extra);
+  const label = (pos) => (pos === 0 ? `First, before ${name(0)}` : pos === n ? `Last, after ${name(n - 1)}` : `Between ${name(pos - 1)} and ${name(pos)}`);
   showMapMenu(`Add ${bar.name}?`, `${kindLabel(bar.kind)}${bar.address ? " · " + bar.address : ""}`,
-    options.slice(0, 3).map((o) => ({ label: label(o.pos), sub: fmtExtra(o.extra), onClick: () => insertStop(bar, o.pos) })));
+    options.slice(0, 3).map((o) => ({ label: label(o.pos), sub: fmtExtra(o.extra), onClick: () => add(bar, o.pos) })));
 }
 
-function edgeMenu(leg, x, y) {
-  const options = state.nearby.map((b) => ({ b, extra: detour(b, leg + 1) })).sort((a, b) => a.extra - b.extra).slice(0, 6);
-  showMapMenu(`Add a stop between ${stopName(leg)} and ${stopName(leg + 1)}`, options.length ? "Closest to this walk:" : nearbyBars().length ? "No bars of the kinds shown close by." : "No other bars close by.",
-    options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => insertStop(o.b, leg + 1) })));
+/** The nearby bars that add the least walking to one walk between two stops. */
+function edgeMenu(stopBars, nearby, leg, add, filtered = false) {
+  const options = nearby.map((b) => ({ b, extra: detour(stopBars, b, leg + 1) })).sort((a, b) => a.extra - b.extra).slice(0, 6);
+  showMapMenu(`Add a stop between ${stopBars[leg]?.name} and ${stopBars[leg + 1]?.name}`, options.length ? "Closest to this walk:" : filtered ? "No bars of the kinds shown close by." : "No other bars close by.",
+    options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => add(o.b, leg + 1) })));
 }
 
 function showMapMenu(title, sub, items) {
@@ -1054,34 +1064,97 @@ async function runSuggest(ev) {
 
 function renderSuggestions() {
   const out = $("#suggestions");
+  previews.length = 0;
   if (!state.suggestions.length) {
     out.innerHTML = '<p class="muted">No crawl fits those limits here. Try a longer max walk, fewer bars, a bigger area, more kinds, or a different end destination.</p>';
     return;
   }
   out.innerHTML = '<h2 class="section-title">Pick a crawl</h2>';
-  previews.length = 0;
   state.suggestions.forEach((sug, i) => {
     const card = document.createElement("div");
     card.className = "card suggestion";
-    const walk = sug.stops.reduce((sum, s) => sum + (s.walk_min_from_prev || 0), 0);
     card.innerHTML = `
-      <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted">${sug.stops.length} bars · ~${Math.round(walk)} min walking</span></div>
+      <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted sug-sum"></span></div>
       ${sug.where ? `<p class="sug-where">${esc(sug.where)}</p>` : ""}
       <div class="sug-map"></div>
-      <ol>${sug.stops.map((s) => `<li><b>${esc(s.bar.name)}</b> <span class="muted">${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}${s.walk_min_from_prev != null ? ` · 🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev))} min` : ""}</span></li>`).join("")}</ol>
-      ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
-      <ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+      <p class="muted small sug-tip" hidden>Tap a dot, or a walk between two stops, to add that bar here.</p>
+      <div class="sug-body"></div>
       <button type="button" class="primary use">Use this crawl</button>`;
     card.querySelector(".use").onclick = () => useSuggestion(i);
     out.appendChild(card);
-    const preview = CrawlMap.create(card.querySelector(".sug-map"), { interactive: false, label: `Map of option ${i + 1}` });
-    const stops = sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: s.bar.name }));
-    const data = { stops, route: stops.map((s) => [s.lat, s.lon]), estimated: true, preview: true,
-      end: sug.end_leg ? { lat: sug.end_leg.lat, lon: sug.end_leg.lon, name: sug.end_leg.name } : null };
-    preview.update(data, { refit: true });
-    previews.push({ map: preview, data });
+    // The preview is a small map in a scrolling list, so it doesn't pan or zoom, but its
+    // white dots and walks add bars to this option just like on the crawl map.
+    const p = { card, map: null, nearby: [] };
+    const stopBars = () => state.suggestions[i].stops.map((s) => s.bar);
+    const add = (bar, pos) => addToSuggestion(i, bar, pos);
+    p.map = CrawlMap.create(card.querySelector(".sug-map"), {
+      interactive: false,
+      label: `Map of option ${i + 1}`,
+      onStop: (n) => { const li = card.querySelectorAll(".sug-body ol > li")[n]; if (li) flash(li); },
+      onNearby: (n) => nearbyMenu(stopBars(), p.nearby[n], add),
+      onEdgeDrop: (leg, n) => add(p.nearby[n], leg + 1),
+      onEdgeMenu: (leg) => edgeMenu(stopBars(), p.nearby, leg, add),
+    });
+    previews.push(p);
+    drawSuggestion(i, { refit: true });
   });
   loadPreviewRoads();
+}
+
+/** Fill one "Pick a crawl" card and its map from state.suggestions[i]. */
+function drawSuggestion(i, { refit = false } = {}) {
+  const sug = state.suggestions[i], p = previews[i];
+  const walk = sug.stops.reduce((sum, s) => sum + (s.walk_min_from_prev || 0), 0);
+  p.card.querySelector(".sug-sum").textContent = `${sug.stops.length} bars · ~${Math.round(walk)} min walking`;
+  p.card.querySelector(".sug-body").innerHTML = `
+    <ol>${sug.stops.map((s) => `<li><b>${esc(s.bar.name)}</b> <span class="muted">${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}${s.walk_min_from_prev != null ? ` · 🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev))} min` : ""}</span></li>`).join("")}</ol>
+    ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
+    ${sug.added?.length
+    // The planner's reasons describe the option as suggested, so an edited one shows what changed instead.
+    ? `<p class="sug-added">You added ${esc(sug.added.join(", "))}. Times and walks are estimates until you use this crawl.</p>`
+    : `<ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`}`;
+  const stops = sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: s.bar.name }));
+  p.nearby = barsNear(sug.stops.map((s) => s.bar), PREVIEW_NEARBY_M, 40);
+  p.card.querySelector(".sug-tip").hidden = !p.nearby.length;
+  // Every kind shows here: the kind filter belongs to the crawl map and isn't on the previews.
+  p.map.update({ stops, route: stops.map((s) => [s.lat, s.lon]), estimated: true, preview: true,
+    nearby: p.nearby.map((b) => ({ ...b, color: kindColor(b.kind) })),
+    end: sug.end_leg ? { lat: sug.end_leg.lat, lon: sug.end_leg.lon, name: sug.end_leg.name } : null }, { refit });
+}
+
+// Previews show fewer nearby bars than the crawl map: they are small and can't zoom.
+const PREVIEW_NEARBY_M = 300;
+
+/** Add a bar to one option before it is picked, with rough times (the crawl map routes it properly). */
+function addToSuggestion(i, bar, pos) {
+  const sug = state.suggestions[i];
+  if (!bar || sug.stops.some((s) => s.bar_id === bar.id)) return;
+  closeMapMenu();
+  const start = sug.stops[0]?.arrive_at || $("#start-time")?.value || "20:00";
+  sug.stops.splice(pos, 0, { bar_id: bar.id, bar });
+  (sug.added ||= []).push(bar.name);
+  retimeSuggestion(sug, pos, start);
+  drawSuggestion(i, { refit: true });
+  setStatus(`Added ${bar.name} to option ${i + 1} as stop ${pos + 1}.`, "info", 3000);
+}
+
+/** After stop pos went in: estimate the walks next to it (straight line x1.3 at 80 m/min,
+    as the planner estimates) and shift every arrival and leaving time. */
+function retimeSuggestion(sug, pos, start) {
+  const st = sug.stops;
+  const walkMin = (a, b) => (haversine(a.lat, a.lon, b.lat, b.lon) * 1.3) / 80;
+  for (const k of [pos, pos + 1]) {
+    if (st[k]) st[k].walk_min_from_prev = k ? walkMin(st[k - 1].bar, st[k].bar) : null;
+  }
+  if (sug.end_leg && pos === st.length - 1) sug.end_leg.walk_min = walkMin(st[pos].bar, sug.end_leg);
+  let t = toMin(start);
+  st.forEach((s, k) => {
+    const stay = s.arrive_at && s.leave_at ? ((toMin(s.leave_at) - toMin(s.arrive_at) + 1440) % 1440) || defaultStay() : defaultStay();
+    if (k) t += s.walk_min_from_prev || 0;
+    s.arrive_at = toHHMM(t);
+    s.leave_at = toHHMM(t + stay);
+    t += stay;
+  });
 }
 
 // Suggestion previews share one streets request for all options.
@@ -1093,7 +1166,7 @@ async function loadPreviewRoads() {
   const mine = previews.slice();
   try {
     const roads = await api(`/api/map/roads?south=${s}&west=${w}&north=${n}&east=${e}`);
-    mine.forEach((p) => p.map.update({ ...p.data, roads }));
+    mine.forEach((p) => p.map.update({ roads }));
   } catch (err) {
     console.warn("preview streets failed", err); // e.g. options spread over a very big area: no streets
   }
