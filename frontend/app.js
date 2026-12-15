@@ -734,8 +734,9 @@ function renderKindChips() {
 }
 
 // ------------------------------------------------------------------ plan: vibe split
-// With 2+ vibes ticked (and no more than the crawl has stops), a bar split between them
-// sets roughly how many stops of each kind to aim for. Shares are whole percents.
+// With 2 to SPLIT_MAX vibes ticked, a bar split between them sets how much of each kind to
+// aim for. Shares are whole percents. With more kinds than stops the shares still decide
+// which kinds get the stops.
 const split = { kinds: [], shares: {} };
 const PLURAL = (k, n) => {
   const l = kindLabel(k).toLowerCase();
@@ -744,7 +745,8 @@ const PLURAL = (k, n) => {
 };
 
 function splitStops() { return Math.max(2, Math.min(10, Number($("#suggest-form").stops.value) || 4)); }
-function splitMin() { return Math.ceil(100 / splitStops()); } // each kind keeps at least one stop
+const SPLIT_MAX = 6; // past this the bar gets too crowded on a phone
+const SPLIT_MIN = 10; // smallest share a kind can be dragged down to
 
 /** Whole stops per kind for the current split (largest remainder, as the planner does). */
 function splitCounts() {
@@ -767,14 +769,13 @@ function evenSplit(kinds) {
 function renderSplit() {
   const ticked = [...document.querySelectorAll("#kind-chips input:checked")].map((i) => i.value);
   const wrap = $("#vibe-split"), note = $("#split-note");
-  const usable = ticked.length >= 2 && ticked.length <= splitStops();
+  const usable = ticked.length >= 2 && ticked.length <= SPLIT_MAX;
   wrap.hidden = !usable;
-  note.hidden = ticked.length <= splitStops();
-  note.textContent = `You picked ${ticked.length} kinds for ${splitStops()} stops, so the stops come from these in any mix. `
-    + "Add a stop or untick a kind to set how much of each.";
+  note.hidden = ticked.length <= SPLIT_MAX;
+  note.textContent = `Tick up to ${SPLIT_MAX} kinds to set how much of each. With ${ticked.length}, the stops come from these in any mix.`;
   if (!usable) { split.kinds = []; return; }
   const same = ticked.length === split.kinds.length && ticked.every((k) => split.kinds.includes(k));
-  if (!same || split.kinds.some((k) => split.shares[k] < splitMin())) evenSplit(ticked);
+  if (!same) evenSplit(ticked);
   drawSplit();
 }
 
@@ -788,8 +789,8 @@ function drawSplit() {
     seg.className = "split-seg" + (k === "craft_beer" ? " light" : "");
     seg.style.width = pct + "%";
     seg.style.background = kindColor(k);
-    seg.innerHTML = `<b>${pct}%</b>${pct >= 22 ? `<span>${esc(kindLabel(k))}</span>` : ""}`;
-    seg.title = kindLabel(k);
+    seg.innerHTML = (pct >= 15 ? `<b>${pct}%</b>` : "") + (pct >= 22 ? `<span>${esc(kindLabel(k))}</span>` : "");
+    seg.title = `${kindLabel(k)} ${pct}%`;
     bar.appendChild(seg);
     acc += pct;
     if (i < split.kinds.length - 1) {
@@ -817,7 +818,7 @@ function drawSplit() {
 /** Set the left kind of divider i to `left` percent, taking the difference from its right neighbour. */
 function moveDivider(i, left) {
   const a = split.kinds[i], b = split.kinds[i + 1];
-  const pair = split.shares[a] + split.shares[b], min = splitMin();
+  const pair = split.shares[a] + split.shares[b], min = SPLIT_MIN;
   if (pair < 2 * min) return;
   left = Math.max(min, Math.min(pair - min, Math.round(left)));
   if (left === split.shares[a]) return;
@@ -858,7 +859,7 @@ function planningPrefs() {
     start_time: f.start_time.value || "20:00",
     minutes_per_stop: defaultStay(),
     vibes: ticked.length ? ticked : null,
-    kinds: ticked.length && f.strict_kinds.checked ? ticked : null,
+    kinds: ticked.length ? ticked : null, // ticked kinds are the only ones suggested
     vibe_shares: split.kinds.length && !$("#vibe-split").hidden
       ? Object.fromEntries(split.kinds.map((k) => [k, split.shares[k] / 100])) : null,
   };
