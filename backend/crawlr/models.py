@@ -121,9 +121,22 @@ class SwapOption(BaseModel):
     open_status: Optional[bool] = None  # True open, False closed, None unknown
 
 
+class Step(BaseModel):
+    """One walking instruction, e.g. "Turn left onto Queen Street West"."""
+    text: str
+    maneuver: str  # depart, turn, continue, arrive, ... (OSRM's maneuver types)
+    modifier: str = ""  # left, right, slight left, straight, ...
+    street: str = ""
+    distance_m: float = 0  # walked after this instruction, until the next one
+    lat: float  # where the instruction applies
+    lon: float
+    path: list[list[float]] = Field(default_factory=list)  # [[lat, lon], ...] walked in this step
+
+
 class Leg(BaseModel):
     walk_min: float
     distance_m: float
+    steps: list[Step] = Field(default_factory=list)
 
 
 class Route(BaseModel):
@@ -131,3 +144,11 @@ class Route(BaseModel):
     geometry: list[list[float]]  # [[lat, lon], ...]
     total_walk_min: float
     source: str  # "osrm" or "estimate"
+
+
+class Road(BaseModel):
+    """A street drawn on the crawl map (from Overture's transportation data)."""
+    id: str
+    name: str = ""
+    cls: str  # Overture road class: primary, secondary, residential, ...
+    coords: list[list[float]]  # [[lat, lon], ...]

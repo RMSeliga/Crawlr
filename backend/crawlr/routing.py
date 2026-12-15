@@ -14,6 +14,7 @@ from typing import Protocol
 import httpx
 
 from . import config
+from . import directions
 from .geo import estimate_walk_m
 from .models import Leg, Route
 
@@ -35,7 +36,10 @@ class EstimateRouter:
         legs = []
         for (a_lat, a_lon), (b_lat, b_lon) in zip(points, points[1:]):
             meters = estimate_walk_m(a_lat, a_lon, b_lat, b_lon)
-            legs.append(Leg(walk_min=round(meters / config.WALK_SPEED_M_PER_MIN, 1), distance_m=round(meters)))
+            legs.append(Leg(
+                walk_min=round(meters / config.WALK_SPEED_M_PER_MIN, 1), distance_m=round(meters),
+                steps=directions.estimate_leg((a_lat, a_lon), (b_lat, b_lon), meters),
+            ))
         return Route(
             legs=legs,
             geometry=[[lat, lon] for lat, lon in points],
@@ -59,7 +63,7 @@ def _osrm_route(base_url: str, points: tuple[Point, ...]) -> Route:
     coords = ";".join(f"{lon:.6f},{lat:.6f}" for lat, lon in points)
     resp = httpx.get(
         f"{base_url}/{coords}",
-        params={"overview": "full", "geometries": "geojson", "steps": "false"},
+        params={"overview": "full", "geometries": "geojson", "steps": "true"},
         headers={"User-Agent": config.USER_AGENT},
         timeout=20,
     )
@@ -67,8 +71,16 @@ def _osrm_route(base_url: str, points: tuple[Point, ...]) -> Route:
     data = resp.json()
     if data.get("code") != "Ok":
         raise RuntimeError(f"OSRM: {data.get('code')} {data.get('message', '')}")
+    return parse_osrm(data)
+
+
+def parse_osrm(data: dict) -> Route:
+    """An OSRM /route response (geojson geometries, steps=true) -> Route with directions."""
     route = data["routes"][0]
-    legs = [Leg(walk_min=round(l["duration"] / 60, 1), distance_m=round(l["distance"])) for l in route["legs"]]
+    legs = [
+        Leg(walk_min=round(l["duration"] / 60, 1), distance_m=round(l["distance"]), steps=directions.from_osrm_leg(l))
+        for l in route["legs"]
+    ]
     return Route(
         legs=legs,
         geometry=[[lat, lon] for lon, lat in route["geometry"]["coordinates"]],

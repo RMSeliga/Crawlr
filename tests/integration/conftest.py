@@ -15,12 +15,14 @@ import pytest
 # opens the developer's real database.
 os.environ.setdefault("CRAWLR_DATA_DIR", tempfile.mkdtemp(prefix="crawlr-it-"))
 os.environ.setdefault("CRAWLR_WALK_ROUTER", "estimate")
+os.environ.setdefault("CRAWLR_ROAD_SOURCE", "none")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from crawlr import app as app_module  # noqa: E402
 from crawlr.models import Bar, BBox, City  # noqa: E402
+from crawlr.roads import NoRoads, RoadCache  # noqa: E402
 from crawlr.routing import EstimateRouter  # noqa: E402
 from crawlr.store import Store  # noqa: E402
 
@@ -44,6 +46,8 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "store", s)
     monkeypatch.setattr(app_module, "router", EstimateRouter())
     monkeypatch.setattr(app_module, "_bars_cache", {})
+    monkeypatch.setattr(app_module, "road_cache", RoadCache(tmp_path / "roads", NoRoads()))
+    app_module.sharing.JOIN_LIMITER.reset()  # forget wrong join codes from earlier tests
     return s
 
 
