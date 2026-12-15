@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, live, payments, planner, roads, sharing, transit
+from . import config, live, overview, payments, planner, roads, sharing, transit
 from .geo import bbox_area_km2
 from .geocode import GeocodeError, search_address, search_cities
 from .models import Bar, BBox, City, Crawl, Place, Prefs, Road, Route, Stop, Suggestion, SwapOption
@@ -26,9 +27,11 @@ log = logging.getLogger("crawlr")
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 app = FastAPI(title="Crawlr", version="0.1.0")
+app.add_middleware(GZipMiddleware, minimum_size=2000)  # map data is large but compresses well
 store = Store(config.DB_PATH)
 router = get_router()
 road_cache = roads.RoadCache(config.ROADS_DIR, roads.get_road_source())
+overview_cache = overview.OverviewCache(config.OVERVIEW_DIR, overview.get_overview_source())
 _load_locks: dict[str, threading.Lock] = {}
 _bars_cache: dict[str, tuple[str, list[Bar]]] = {}  # city_id -> (fetched_at, bars)
 
@@ -166,7 +169,13 @@ def _end_points(city: City, prefs: Prefs) -> list[Place] | None:
 @app.post("/api/suggest", response_model=list[Suggestion])
 def suggest(req: SuggestRequest):
     city = _city_or_404(req.city_id)
-    return planner.suggest_crawls(_bars(city), req.prefs, end_points=_end_points(city, req.prefs))
+    sugs = planner.suggest_crawls(_bars(city), req.prefs, end_points=_end_points(city, req.prefs))
+    # Say where each crawl is, when the city overview is ready (it loads in the background).
+    ov = overview_cache.get_or_start(city.id, city.bbox)
+    if ov:
+        for s in sugs:
+            s.where = overview.describe(ov, [(st.bar.lat, st.bar.lon) for st in s.stops if st.bar])
+    return sugs
 
 
 class SwapRequest(BaseModel):
@@ -183,6 +192,22 @@ def swaps(req: SwapRequest):
     if not 0 <= req.index < len(req.stops):
         raise HTTPException(400, "index is not a stop of this crawl")
     return planner.suggest_swaps(req.stops, req.index, _bars(city), req.prefs, end_points=_end_points(city, req.prefs))
+
+
+@app.get("/api/cities/{city_id}/overview")
+def city_overview(city_id: str):
+    """Major roads, water and neighbourhoods for the whole city, for the draw-your-area map.
+    The first call for a city takes several seconds; then it is cached."""
+    city = _city_or_404(city_id)
+    if bbox_area_km2(city.bbox.south, city.bbox.west, city.bbox.north, city.bbox.east) > config.MAX_CITY_AREA_KM2:
+        raise HTTPException(400, "That city is too big for an overview map")
+    try:
+        ov = overview_cache.get(city.id, city.bbox)
+    except overview.OverviewSourceError as exc:
+        log.warning("City overview failed: %s", exc)
+        raise HTTPException(502, "Couldn't load the city map right now")
+    return {"roads": [r.model_dump() for r in ov.roads], "water": ov.water,
+            "places": [{"name": h.name, "lat": h.lat, "lon": h.lon} for h in ov.hoods if h.subtype == "neighborhood"]}
 
 
 @app.get("/api/cities/{city_id}/stations", response_model=list[Place])

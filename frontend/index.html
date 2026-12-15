@@ -90,7 +90,13 @@
             <button type="button" class="tip" aria-expanded="false" aria-controls="vibe-tip" aria-label="What do the bar kinds mean?">?</button></div>
           <div id="vibe-tip" class="tip-text" role="note" hidden></div>
           <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
-          <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
+          <div id="vibe-split" class="split-wrap" hidden>
+            <p class="muted split-help">Drag the dividers to set how much of each.</p>
+            <div class="split" id="split-bar"></div>
+            <ul class="split-legend" id="split-legend"></ul>
+            <p class="split-sum" id="split-sum" aria-live="polite"></p>
+          </div>
+          <p id="split-note" class="muted" hidden></p>
         </fieldset>
 
         <details class="more" id="end-details">
