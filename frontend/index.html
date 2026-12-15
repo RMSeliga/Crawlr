@@ -84,6 +84,9 @@
         <label>Start time <input name="start_time" type="time" value="20:00"></label>
         <fieldset>
           <legend>Vibe (none ticked = anything)</legend>
+          <div class="label-row"><span class="muted">What the kinds mean</span>
+            <button type="button" class="tip" aria-expanded="false" aria-controls="vibe-tip" aria-label="What do the bar kinds mean?">?</button></div>
+          <div id="vibe-tip" class="tip-text" role="note" hidden></div>
           <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
           <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
         </fieldset>

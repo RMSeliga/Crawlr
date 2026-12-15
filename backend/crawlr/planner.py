@@ -43,7 +43,7 @@ UNKNOWN_CONFIDENCE = 0.7
 
 # Kinds that feel alike, for "swap for something similar".
 KIND_FAMILIES = [
-    {"pub", "craft_beer", "sports_bar", "dive_bar", "bar"},
+    {"pub", "craft_beer", "bar_grill", "sports_bar", "dive_bar", "bar"},
     {"cocktail_bar", "lounge", "wine_bar"},
     {"nightclub", "lgbtq_bar"},
 ]
