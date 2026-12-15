@@ -1,5 +1,6 @@
-/* Crawlr organiser app: plain JS, no build step. Three screens, picked by the URL hash:
-   home (plan or join), #plan (preferences -> suggestions) and #crawl (map, directions, edit).
+/* Crawlr organiser app: plain JS, no build step. Four screens, picked by the URL hash:
+   home (plan, build or join), #plan (preferences -> suggestions), #build (search bars by
+   name and add them one by one) and #crawl (map, directions, edit).
    The crawl map is Crawlr's own SVG (crawlmap.js), not map tiles. */
 "use strict";
 
@@ -24,13 +25,17 @@ const LS_CRAWL = "crawlr.crawl";
 const LS_CITY = "crawlr.city";
 const LS_SHARE = "crawlr.share"; // {crawl_id, slug, edit_token} of the shared crawl being edited
 const LS_STAY = "crawlr.stayDefault";
+const LS_DRAFT = "crawlr.buildDraft"; // bars picked on the Build screen, before "Show the crawl"
 const DEFAULT_STAY = 30;
 
 const state = {
   city: null,
   bars: [],
   barsById: new Map(),
-  crawl: { id: null, title: "", start_time: "20:00", stops: [], end_leg: null }, // stops: [{bar_id, bar, stay_min}]
+  // stops: [{bar_id, bar, stay_min}]; origin is the screen it came from ("plan" or "build"),
+  // which also says which form holds its sharing and payment settings.
+  crawl: { id: null, title: "", start_time: "20:00", stops: [], end_leg: null, origin: "plan" },
+  draft: [], // bars picked on the Build screen, in order
   route: null, // {legs, geometry, total_walk_min, source}; with an end destination it has one extra leg
   roads: [], // streets drawn on the crawl map
   roadsKey: null,
@@ -87,7 +92,7 @@ function setStatus(msg, kind = "info", ms = 0) {
 }
 
 // ------------------------------------------------------------------ screens
-const SCREENS = ["home", "plan", "crawl"];
+const SCREENS = ["home", "plan", "build", "crawl"];
 const hasCrawl = () => state.crawl.stops.length > 0 || !!state.share;
 
 function showScreen() {
@@ -97,6 +102,7 @@ function showScreen() {
   document.body.dataset.screen = name;
   if (name !== "crawl") closeSwap();
   if (name === "home") renderResume();
+  if (name === "build") renderBuild();
   window.scrollTo(0, 0);
 }
 
@@ -152,6 +158,7 @@ async function useCity(city) {
   state.city = city;
   localStorage.setItem(LS_CITY, city.id);
   $("#suggest-form").city.value = city.name;
+  $("#build-form").city.value = city.name;
   state.bars = await api(`/api/cities/${encodeURIComponent(city.id)}/bars`);
   state.barsById = new Map(state.bars.map((b) => [b.id, b]));
   renderResults();
@@ -388,6 +395,10 @@ let routeSeq = 0;
 async function crawlChanged({ fit = false } = {}) {
   persistCrawl();
   const stops = state.crawl.stops;
+  if (state.crawl.origin === "build") { // keep the Build screen's list in step with edits made here
+    state.draft = stops.map((s) => s.bar);
+    localStorage.setItem(LS_DRAFT, JSON.stringify(state.draft));
+  }
   state.route = null;
   state.activeStep = null;
   renderAll();
@@ -513,7 +524,8 @@ function renderStops() {
   const ol = $("#stops");
   const stops = state.crawl.stops;
   const times = schedule();
-  const maxWalk = Number($("#suggest-form").max_walk_min.value) || Infinity;
+  // A built crawl has no walk limit: the bars were picked on purpose.
+  const maxWalk = state.crawl.origin === "build" ? Infinity : Number($("#suggest-form").max_walk_min.value) || Infinity;
   ol.innerHTML = "";
   stops.forEach((s, i) => {
     if (i > 0) {
@@ -570,8 +582,8 @@ function switchTab(name) {
 }
 
 function persistCrawl() {
-  const { id, title, start_time, stops, end_leg } = state.crawl;
-  localStorage.setItem(LS_CRAWL, JSON.stringify({ id, title, start_time, stops, end_leg, city: state.city?.id }));
+  const { id, title, start_time, stops, end_leg, origin } = state.crawl;
+  localStorage.setItem(LS_CRAWL, JSON.stringify({ id, title, start_time, stops, end_leg, origin, city: state.city?.id }));
 }
 
 /** Convert to the API's Crawl shape (with arrive/leave times). */
@@ -621,25 +633,26 @@ const VOTING_LABELS = {
   suggestion: "you decide; friends' votes are advice",
   democratic: "the group decides by majority vote",
 };
-const chosenVotingMode = () => $("#suggest-form").querySelector("input[name=voting_mode]:checked")?.value || "suggestion";
+/** The form whose "Who decides changes?" and Payments settings this crawl uses. */
+const settingsForm = () => (state.crawl.origin === "build" ? $("#build-form") : $("#suggest-form"));
+const chosenVotingMode = (f = settingsForm()) => f.querySelector("input[name=voting_mode]:checked")?.value || "suggestion";
 
-/** The plan form's Payments section, as share settings. */
-function chosenPayments() {
-  const f = $("#suggest-form");
+/** A form's Payments section, as share settings. */
+function chosenPayments(f = settingsForm()) {
   return { rounds_on: f.rounds_on.checked, expenses_on: f.expenses_on.checked, currency: f.currency.value || "$" };
 }
 
-function renderPaymentsForm() {
-  const p = chosenPayments();
-  $("#currency-label").hidden = !p.expenses_on;
-  $("#both-note").hidden = !(p.rounds_on && p.expenses_on);
+function renderPaymentsForm(f) {
+  const p = chosenPayments(f);
+  f.querySelector(".currency-label").hidden = !p.expenses_on;
+  f.querySelector(".both-note").hidden = !(p.rounds_on && p.expenses_on);
 }
 
 function renderShareControls() {
   $("#save-btn").textContent = state.share ? "Save changes" : "Save & share";
   $("#decides-note").textContent = state.share
     ? "Who decides changes and the payment options can be switched on the shared page."
-    : `When friends want changes, ${VOTING_LABELS[chosenVotingMode()]} (set when planning).`;
+    : `When friends want changes, ${VOTING_LABELS[chosenVotingMode()]} (set when ${state.crawl.origin === "build" ? "building" : "planning"}).`;
 }
 
 /** Save the crawl. The first save creates a link for friends; later saves update that same link. */
@@ -713,14 +726,23 @@ function crawlCentre() {
   return state.city ? [state.city.center_lat, state.city.center_lon] : [0, 0];
 }
 
-function renderResults() {
+let resultsSeq = 0;
+async function renderResults() {
   const ul = $("#bar-results");
-  const q = $("#bar-search").value.trim().toLowerCase();
+  const q = $("#bar-search").value.trim();
   if (!state.bars.length) { ul.innerHTML = '<li class="muted">Bars appear once a city is loaded.</li>'; return; }
   const [cLat, cLon] = crawlCentre();
-  let list = state.bars;
-  if (q) list = list.filter((b) => b.name.toLowerCase().includes(q) || (b.address || "").toLowerCase().includes(q));
-  const ranked = list.map((b) => ({ b, d: haversine(cLat, cLon, b.lat, b.lon) })).sort((x, y) => x.d - y.d).slice(0, 30);
+  let ranked;
+  const seq = ++resultsSeq;
+  if (q) { // by name (forgiving accents and small typos), nearest first among equal matches
+    try {
+      const hits = await api(`/api/cities/${encodeURIComponent(state.city.id)}/bars/search?${new URLSearchParams({ q, lat: cLat, lon: cLon, limit: "30" })}`);
+      ranked = hits.map((h) => ({ b: h.bar, d: h.distance_m ?? haversine(cLat, cLon, h.bar.lat, h.bar.lon) }));
+    } catch (_) { ranked = []; }
+    if (seq !== resultsSeq) return;
+  } else {
+    ranked = state.bars.map((b) => ({ b, d: haversine(cLat, cLon, b.lat, b.lon) })).sort((x, y) => x.d - y.d).slice(0, 30);
+  }
   const inCrawl = new Set(state.crawl.stops.map((s) => s.bar_id));
   ul.innerHTML = "";
   if (!ranked.length) { ul.innerHTML = '<li class="muted">No bars match.</li>'; return; }
@@ -1018,7 +1040,7 @@ function useSuggestion(i) {
   const sug = state.suggestions[i];
   if (state.crawl.stops.length && !confirm("Replace your current crawl with this one?")) return;
   closeSwap();
-  state.crawl = { id: null, title: state.crawl.title, start_time: sug.stops[0]?.arrive_at || "20:00", stops: stopsFromApi(sug.stops), end_leg: sug.end_leg || null };
+  state.crawl = { id: null, title: state.crawl.title, start_time: sug.stops[0]?.arrive_at || "20:00", stops: stopsFromApi(sug.stops), end_leg: sug.end_leg || null, origin: "plan" };
   $("#start-time").value = state.crawl.start_time;
   switchTab("route");
   go("crawl");
@@ -1238,6 +1260,255 @@ function applySwap(bar) {
   crawlChanged();
 }
 
+
+// ------------------------------------------------------------------ build your own
+/* For people who already know their bars: search by name, add one at a time (no stop
+   count up front), reorder, then "Show the crawl" hands the list to the crawl screen,
+   which gives it the same map, directions, sharing and payments as a planned crawl. */
+
+function setDraft(bars) {
+  state.draft = bars;
+  localStorage.setItem(LS_DRAFT, JSON.stringify(bars));
+  renderBuild();
+}
+
+/** Clone the plan form's "Who decides changes?" and Payments sections into the Build form. */
+function setUpBuildForm() {
+  const box = $("#build-settings");
+  for (const fs of $("#suggest-form").querySelectorAll(".share-settings")) box.appendChild(fs.cloneNode(true));
+  const f = $("#build-form");
+  f.addEventListener("submit", (e) => { e.preventDefault(); showBuiltCrawl(); });
+  f.city.addEventListener("change", buildCity);
+  f.city.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); buildCity(); } });
+  const q = $("#build-search");
+  let timer = null;
+  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(runBuildSearch, 150); });
+  q.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // Enter adds the top match, ready for the next name
+    clearTimeout(timer);
+    runBuildSearch().then(() => { const first = buildHits.find((h) => !draftHas(h.bar)); if (q.value.trim() && first) addToDraft(first.bar); });
+  });
+  $("#build-order").addEventListener("click", shortestOrder);
+}
+
+async function buildCity() {
+  const typed = $("#build-form").city.value.trim();
+  if (!typed || typed.toLowerCase() === state.city?.name.toLowerCase()) return;
+  if (state.draft.length && !confirm(`Change city to ${typed}? The bars you picked will be cleared.`)) {
+    $("#build-form").city.value = state.city?.name || "";
+    return;
+  }
+  if (await loadCity(typed)) setDraft([]);
+}
+
+const draftHas = (bar) => state.draft.some((b) => b.id === bar.id);
+let buildHits = []; // [{bar, distance_m}] last shown
+let buildSeq = 0;
+
+/** Where "nearest" is measured from: the last bar picked, else the city centre. */
+function buildAnchor() {
+  const last = state.draft[state.draft.length - 1];
+  if (last) return [last.lat, last.lon];
+  return state.city ? [state.city.center_lat, state.city.center_lon] : null;
+}
+
+async function runBuildSearch() {
+  const q = $("#build-search").value.trim();
+  const seq = ++buildSeq;
+  if (!q || !state.city) { buildHits = []; renderBuildResults(); return; }
+  const near = buildAnchor();
+  const params = new URLSearchParams({ q, limit: "12" });
+  if (near) { params.set("lat", near[0]); params.set("lon", near[1]); }
+  try {
+    const hits = await api(`/api/cities/${encodeURIComponent(state.city.id)}/bars/search?${params}`);
+    if (seq !== buildSeq) return; // typed more since
+    buildHits = hits;
+  } catch (e) {
+    if (seq !== buildSeq) return;
+    buildHits = [];
+    setStatus(`Search failed: ${e.message}`, "error", 4000);
+  }
+  renderBuildResults();
+}
+
+function renderBuildResults() {
+  const ul = $("#build-results");
+  const q = $("#build-search").value.trim();
+  ul.innerHTML = "";
+  if (!state.city) { ul.innerHTML = '<li class="muted">Type a city first, then search its bars.</li>'; return; }
+  let hits = buildHits, title = "";
+  if (!q) {
+    // Nothing typed: once a bar is picked, offer the closest others to it.
+    const last = state.draft[state.draft.length - 1];
+    if (!last) return;
+    title = `Close to ${last.name}`;
+    hits = state.bars.filter((b) => !draftHas(b))
+      .map((b) => ({ bar: b, distance_m: haversine(last.lat, last.lon, b.lat, b.lon) }))
+      .sort((x, y) => x.distance_m - y.distance_m).slice(0, 3);
+  } else if (!hits.length) {
+    ul.innerHTML = `<li class="muted">No bar called “${esc(q)}” in ${esc(state.city.name)}. Check the spelling, or try part of the name.</li>`;
+    return;
+  }
+  if (title) ul.insertAdjacentHTML("beforeend", `<li class="results-title muted small">${esc(title)}</li>`);
+  const from = state.draft.length ? `from ${state.draft[state.draft.length - 1].name}` : "from the centre";
+  for (const { bar: b, distance_m: d } of hits) {
+    const added = draftHas(b);
+    const li = document.createElement("li");
+    li.innerHTML = `
+      <span class="dot" style="background:${kindColor(b.kind)}"></span>
+      <div class="info">
+        <div class="name">${esc(b.name)}</div>
+        <div class="meta">${esc(kindLabel(b.kind))}${b.address ? " · " + esc(b.address) : ""}${d != null ? ` · ${fmtDist(d)} ${esc(from)}` : ""}</div>
+      </div>
+      <button type="button" ${added ? "disabled" : ""}>${added ? "Added" : "+ Add"}</button>`;
+    li.querySelector("button").onclick = () => addToDraft(b);
+    ul.appendChild(li);
+  }
+}
+
+function addToDraft(bar) {
+  if (draftHas(bar)) return;
+  if (state.draft.length >= 25) { setStatus("A crawl can have at most 25 bars.", "error", 4000); return; }
+  setDraft([...state.draft, bar]);
+  const q = $("#build-search");
+  q.value = "";
+  buildHits = [];
+  renderBuildResults();
+  setStatus(`Added ${bar.name}.`, "info", 2000);
+  q.focus({ preventScroll: true });
+}
+
+function moveDraft(i, delta) {
+  const d = [...state.draft], j = i + delta;
+  if (j < 0 || j >= d.length) return;
+  [d[i], d[j]] = [d[j], d[i]];
+  setDraft(d);
+}
+
+const walkOf = (bars) => bars.slice(1).reduce((sum, b, i) => sum + estimateWalk(bars[i], b), 0);
+
+/** Reorder to the least walking, keeping the first bar where the crawl starts. */
+function shortestOrder() {
+  const d = state.draft;
+  if (d.length < 3) return;
+  const before = walkOf(d);
+  let best = bestOpenPath(d);
+  if (walkOf(best) >= before - 0.5) { setStatus("This is already the shortest walk from your first bar.", "info", 3000); return; }
+  setDraft(best);
+  setStatus(`Reordered: about ${Math.round(before - walkOf(best))} min less walking.`, "info", 3000);
+}
+
+/** Shortest path through every bar starting at bars[0]: exact for up to 8 bars, else
+    nearest-neighbour then 2-opt (good enough for a night out). */
+function bestOpenPath(bars) {
+  const [first, ...rest] = bars;
+  if (rest.length <= 7) {
+    let best = null, bestLen = Infinity;
+    const permute = (path, left, len) => {
+      if (len >= bestLen) return;
+      if (!left.length) { best = path; bestLen = len; return; }
+      for (let i = 0; i < left.length; i++) {
+        const next = left[i];
+        permute([...path, next], left.filter((_, j) => j !== i), len + estimateWalk(path[path.length - 1], next));
+      }
+    };
+    permute([first], rest, 0);
+    return best;
+  }
+  const path = [first], left = [...rest];
+  while (left.length) {
+    const at = path[path.length - 1];
+    let k = 0;
+    left.forEach((b, i) => { if (estimateWalk(at, b) < estimateWalk(at, left[k])) k = i; });
+    path.push(left.splice(k, 1)[0]);
+  }
+  for (let improved = true; improved;) {
+    improved = false;
+    for (let i = 1; i < path.length - 1; i++) {
+      for (let j = i + 1; j < path.length; j++) {
+        const cand = [...path.slice(0, i), ...path.slice(i, j + 1).reverse(), ...path.slice(j + 1)];
+        if (walkOf(cand) < walkOf(path) - 0.01) { path.splice(0, path.length, ...cand); improved = true; }
+      }
+    }
+  }
+  return path;
+}
+
+function renderBuild() {
+  const f = $("#build-form");
+  if (state.city && !f.city.value) f.city.value = state.city.name;
+  const ol = $("#build-stops");
+  const d = state.draft;
+  ol.innerHTML = "";
+  d.forEach((b, i) => {
+    if (i > 0) {
+      const li = document.createElement("li");
+      li.className = "leg";
+      li.textContent = `🚶 about ${Math.max(1, Math.round(estimateWalk(d[i - 1], b)))} min · ${fmtDist(haversine(d[i - 1].lat, d[i - 1].lon, b.lat, b.lon) * 1.3)}`;
+      ol.appendChild(li);
+    }
+    const li = document.createElement("li");
+    li.className = "stop";
+    li.innerHTML = `
+      <div class="num">${i + 1}</div>
+      <div>
+        <div class="name">${esc(b.name)}</div>
+        <div class="meta">${esc(kindLabel(b.kind))}${b.address ? " · " + esc(b.address) : ""}</div>
+      </div>
+      <div class="btns">
+        <button type="button" title="Move up" aria-label="Move ${esc(b.name)} up" ${i === 0 ? "disabled" : ""}>↑</button>
+        <button type="button" title="Move down" aria-label="Move ${esc(b.name)} down" ${i === d.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="rm" type="button" title="Remove" aria-label="Remove ${esc(b.name)}">✕</button>
+      </div>`;
+    const [up, down, rm] = li.querySelectorAll("button");
+    up.onclick = () => moveDraft(i, -1);
+    down.onclick = () => moveDraft(i, 1);
+    rm.onclick = () => { setDraft(d.filter((_, j) => j !== i)); renderBuildResults(); };
+    ol.appendChild(li);
+  });
+  $("#picked-title").textContent = d.length ? `Your bars (${d.length})` : "Your bars";
+  $("#build-empty").hidden = d.length > 0;
+  $("#build-order").hidden = d.length < 3;
+  const total = $("#build-total");
+  total.hidden = d.length < 2;
+  if (d.length >= 2) total.textContent = `About ${Math.round(walkOf(d))} min walking in all (straight-line estimate; the real route comes next).`;
+  const goBtn = $("#build-go");
+  goBtn.disabled = d.length < 2;
+  goBtn.textContent = d.length < 2 ? `Add ${2 - d.length} more bar${d.length ? "" : "s"}` : `Show the crawl (${d.length} bars)`;
+  renderBuildResults();
+}
+
+/** Hand the picked bars to the crawl screen. */
+function showBuiltCrawl() {
+  const d = state.draft;
+  if (d.length < 2) return;
+  const current = state.crawl;
+  const same = current.origin === "build" && current.stops.map((s) => s.bar_id).join(",") === d.map((b) => b.id).join(",");
+  if (!same && current.stops.length && current.origin !== "build"
+      && !confirm("Replace your current crawl with this one? A link you already shared keeps working.")) return;
+  if (!same) {
+    const keep = (id) => current.stops.find((s) => s.bar_id === id)?.stay_min; // stays already set on the crawl screen
+    closeSwap();
+    state.crawl = {
+      id: null,
+      title: current.origin === "build" ? current.title : "",
+      start_time: $("#build-form").start_time.value || "20:00",
+      stops: d.map((b) => ({ bar_id: b.id, bar: b, stay_min: (current.origin === "build" && keep(b.id)) || defaultStay() })),
+      end_leg: null,
+      origin: "build",
+    };
+    if (state.share && current.origin !== "build") setShare(null);
+    if (!state.share) $("#share").hidden = true;
+    $("#crawl-title").value = state.crawl.title;
+    $("#start-time").value = state.crawl.start_time;
+  }
+  renderShareControls();
+  switchTab("route");
+  go("crawl");
+  crawlChanged({ fit: true });
+}
+
 // ------------------------------------------------------------------ wiring
 window.addEventListener("hashchange", showScreen);
 $("#join-form").addEventListener("submit", joinCrawl);
@@ -1252,19 +1523,25 @@ $("#save-btn").addEventListener("click", saveCrawl);
 $("#clear-btn").addEventListener("click", () => {
   if (state.crawl.stops.length && !confirm("Drop this crawl and plan a new one? A link you already shared keeps working.")) return;
   closeSwap();
-  state.crawl = { id: null, title: "", start_time: state.crawl.start_time, stops: [], end_leg: null };
+  const back = state.crawl.origin === "build" ? "build" : "plan";
+  if (back === "build") setDraft([]);
+  state.crawl = { id: null, title: "", start_time: state.crawl.start_time, stops: [], end_leg: null, origin: "plan" };
   state.roads = []; state.roadsKey = null;
   $("#crawl-title").value = "";
   $("#share").hidden = true;
   setShare(null); // a new crawl gets its own link
   crawlChanged();
-  go("plan");
+  go(back);
 });
 $("#suggest-form").addEventListener("submit", runSuggest);
 $("#suggest-form").querySelectorAll("input[name=voting_mode]").forEach((r) => r.addEventListener("change", renderShareControls));
 $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
-for (const name of ["rounds_on", "expenses_on"]) $("#suggest-form")[name].addEventListener("change", renderPaymentsForm);
-renderPaymentsForm();
+setUpBuildForm(); // copies the sharing and payment settings, so it runs before they are wired
+for (const f of [$("#suggest-form"), $("#build-form")]) {
+  for (const name of ["rounds_on", "expenses_on"]) f[name].addEventListener("change", () => renderPaymentsForm(f));
+  renderPaymentsForm(f);
+}
+$("#build-form").querySelectorAll("input[name=voting_mode]").forEach((r) => r.addEventListener("change", renderShareControls));
 {
   const f = $("#suggest-form");
   const savedStay = Number(localStorage.getItem(LS_STAY));
@@ -1350,10 +1627,14 @@ async function init() {
       start_time: saved.start_time || "20:00",
       stops: saved.stops?.[0]?.stay_min != null ? saved.stops.filter((s) => s.bar) : stopsFromApi(saved.stops || []),
       end_leg: saved.end_leg || null,
+      origin: saved.origin === "build" ? "build" : "plan",
     };
     $("#crawl-title").value = state.crawl.title;
     $("#start-time").value = state.crawl.start_time;
   }
+  try { state.draft = JSON.parse(localStorage.getItem(LS_DRAFT) || "[]").filter((b) => b?.id); } catch (_) { state.draft = []; }
+  if (state.city) state.draft = state.draft.map((b) => state.barsById.get(b.id) || b);
+  if (saved?.start_time) $("#build-form").start_time.value = saved.start_time;
   renderShareControls();
   if (state.share) setShare(state.share);
   if (crawlId) history.replaceState(null, "", state.crawl.stops.length ? "/#crawl" : "/"); // also drops ?edit= from the address bar

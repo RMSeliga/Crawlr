@@ -300,6 +300,19 @@ details.more[open] summary { border-bottom: var(--bw) solid var(--ink); margin: 
 .home h1 { font-size: 2.3rem; margin: 0; }
 .lede { margin: 0; font-size: 1.05rem; color: var(--muted); }
 a.button.big, button.big { min-height: 60px; font-size: 1.2rem; box-shadow: var(--shadow); background: var(--accent); }
+a.button.big.build-entry { background: var(--card); flex-direction: column; gap: 2px; margin-top: -6px; }
+.build-entry span { font-size: 0.85rem; font-weight: 500; color: var(--muted); }
+.row.center { justify-content: center; }
+
+/* build your own */
+.build-results:empty { display: none; }
+.build-results { margin: -6px 0 0; border: var(--bw) solid var(--ink); border-radius: var(--radius); background: var(--card); padding: 0 10px; }
+.results .results-title { padding: 8px 2px 4px; font-weight: 700; }
+.picked h3 { margin: 6px 0 0; }
+.picked .row { margin: 0; }
+.picked .stops { margin: 6px 0 4px; }
+#build-empty { margin: 4px 0; }
+#build-total { margin: 4px 0 0; }
 .box { border: var(--bw) solid var(--ink); border-radius: var(--radius); background: var(--card); padding: 14px; box-shadow: var(--shadow-sm); }
 .join h2 { margin: 0 0 4px; font-size: 1.2rem; }
 .join p { margin: 0; }
@@ -507,3 +520,6 @@ fieldset:has(.split-wrap) { min-width: 0; } /* fieldsets otherwise grow to fit t
 .cm-far .cm-bar-dots { stroke-opacity: 0.22; stroke-width: 3; }
 .cm-far .cm-roads { filter: drop-shadow(0 0 0.6px #9c8c6e); }
 .cm.cm-loading-city::before { content: "Loading the city map…"; }
+
+/* three nav links fit a phone only with the short "crawl" label */
+@media (max-width: 420px) { .wide-only { display: none; } .topnav a { text-transform: capitalize; } }
