@@ -325,6 +325,7 @@ const CrawlMap = (() => {
       (data.nearby || []).forEach((b, i) => {
         const g = mark(b.lat, b.lon, "cm-nearby", `<circle r="7"/>`, onNearby && (() => onNearby(i)), b.name);
         g.dataset.nearby = i;
+        if (b.color) g.style.setProperty("--k", b.color); // fill by bar kind
       });
       (data.extras || []).forEach((x, i) => mark(x.lat, x.lon, "cm-extra" + (x.top ? " cm-top" : ""),
         `<circle r="10"/><text dy="0.35em" text-anchor="middle">${i + 1}</text>`, onExtra && (() => onExtra(i)), x.name));
