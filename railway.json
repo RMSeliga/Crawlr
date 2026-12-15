@@ -4,7 +4,7 @@
     "builder": "RAILPACK"
   },
   "deploy": {
-    "startCommand": "sh -c 'python -m uvicorn crawlr.app:app --app-dir backend --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=*'",
+    "startCommand": "sh -c 'python -m uvicorn crawlr.app:app --app-dir backend --host 0.0.0.0 --port ${PORT:-8000} --no-proxy-headers'",
     "healthcheckPath": "/api/health",
     "healthcheckTimeout": 120,
     "restartPolicyType": "ON_FAILURE",
