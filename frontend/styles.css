@@ -474,9 +474,10 @@ body.dragging-number, body.dragging-number * { cursor: ew-resize !important; use
 @media (max-width: 420px) { .kind-help { grid-template-columns: 1fr; gap: 2px; } .kind-help dd { margin-bottom: 6px; } }
 
 /* Vibe split bar: drag the dividers to share stops between the ticked kinds */
-.split-wrap { display: flex; flex-direction: column; gap: 8px; }
+.split-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+fieldset:has(.split-wrap) { min-width: 0; } /* fieldsets otherwise grow to fit the bar's text */
 .split-help, .split-sum { margin: 0; font-size: 0.88rem; }
-.split { position: relative; display: flex; height: 60px; border: var(--bw) solid var(--ink); border-radius: var(--r-sm, 6px); box-shadow: var(--shadow); background: #fff; touch-action: none; user-select: none; -webkit-user-select: none; }
+.split { position: relative; display: flex; width: 100%; box-sizing: border-box; height: 60px; border: var(--bw) solid var(--ink); border-radius: var(--r-sm, 6px); box-shadow: var(--shadow); background: #fff; touch-action: none; user-select: none; -webkit-user-select: none; }
 .split-seg { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; box-sizing: border-box; padding: 0 16px; color: #fff; overflow: hidden; line-height: 1.15; transition: width 0.08s; }
 .split-seg:first-child { border-radius: 4px 0 0 4px; }
 .split-seg:last-of-type { border-radius: 0 4px 4px 0; }
@@ -487,3 +488,5 @@ body.dragging-number, body.dragging-number * { cursor: ew-resize !important; use
 .split-handle { position: absolute; top: 50%; width: 30px; height: 44px; margin: -22px 0 0 -15px; padding: 0; border: var(--bw) solid var(--ink); border-radius: 6px; background: #fff; color: var(--ink); font-weight: 700; cursor: ew-resize; touch-action: none; z-index: 1; }
 .split-handle:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
 .split.dragging .split-seg { transition: none; }
+.split-legend { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.88rem; }
+.split-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
