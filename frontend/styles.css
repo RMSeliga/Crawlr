@@ -326,6 +326,8 @@ a.button.big.build-entry { background: var(--card); flex-direction: column; gap:
 .suggestion .sug-head h4 { margin: 0; }
 .suggestion .sug-where { margin: 2px 0 0; font-weight: 700; font-size: 0.95rem; }
 .sug-map { position: relative; height: 190px; margin: 10px 0; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
+.suggestion .sug-tip { margin: -4px 0 8px; }
+.suggestion .sug-added { margin: 6px 0 0; padding: 6px 10px; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--tint-pink); font-size: 0.85rem; font-weight: 600; }
 .suggestion button.use { width: 100%; margin-top: 6px; }
 
 /* crawl */

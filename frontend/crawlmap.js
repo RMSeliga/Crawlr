@@ -436,8 +436,10 @@ const CrawlMap = (() => {
     }
 
     // ---- pan & zoom ------------------------------------------------------------
+    // A static preview (interactive: false) never pans or zooms, so the page scrolls over it,
+    // but its walks still take a click, a tap or a mouse drag when it can add bars.
     const pointers = new Map();
-    if (interactive) {
+    if (interactive || onEdgeDrop || onEdgeMenu) {
     let pinch = null, drag = null, lastTap = 0;
     svg.addEventListener("contextmenu", (ev) => {
       const hit = ev.target.closest("[data-leg]");
@@ -450,8 +452,10 @@ const CrawlMap = (() => {
       const hit = !mode && ev.target.closest("[data-leg]");
       if (hit && !edge && !pointers.size && ev.button === 0) {
         const touch = ev.pointerType !== "mouse";
-        edge = { leg: Number(hit.dataset.leg), id: ev.pointerId, x: ev.clientX, y: ev.clientY, armed: !touch, moved: false, touch, target: null };
+        // On a static preview a touch can't drag (that scrolls the page): a tap opens the list.
+        edge = { leg: Number(hit.dataset.leg), id: ev.pointerId, x: ev.clientX, y: ev.clientY, armed: !touch || !interactive, moved: false, touch, target: null };
         if (!touch) { svg.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
+        if (!interactive) return;
         // Touch: a press and hold grabs the walk; moving sooner pans the map as usual.
         edge.timer = setTimeout(() => {
           if (!edge) return;
@@ -462,6 +466,7 @@ const CrawlMap = (() => {
           rubber({ clientX: edge.x, clientY: edge.y });
         }, 450);
       }
+      if (!interactive) return;
       svg.setPointerCapture(ev.pointerId);
       if (mode && view) {
         if (!sketch && !pointers.size) startSketch(ev);
@@ -483,6 +488,7 @@ const CrawlMap = (() => {
     svg.addEventListener("pointermove", (ev) => {
       if (edge && ev.pointerId === edge.id) {
         const far = Math.hypot(ev.clientX - edge.x, ev.clientY - edge.y) > 6;
+        if (far && edge.touch && !interactive) { endEdge(ev, true); return; } // scrolling the page, not a tap
         if (!edge.armed) {
           if (edge.touch && Math.hypot(ev.clientX - edge.x, ev.clientY - edge.y) > 10) { clearTimeout(edge.timer); edge = null; }
           // (falls through to panning below)
@@ -492,6 +498,7 @@ const CrawlMap = (() => {
           return;
         }
       }
+      if (!interactive) return;
       if (!pointers.has(ev.pointerId) || !view) return;
       if (sketch) { moveSketch(ev); return; }
       pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
@@ -509,7 +516,7 @@ const CrawlMap = (() => {
     const up = (ev) => { if (edge && ev.pointerId === edge.id) endEdge(ev, ev.type === "pointercancel"); if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
-    svg.addEventListener("wheel", (ev) => {
+    if (interactive) svg.addEventListener("wheel", (ev) => {
       ev.preventDefault();
       const r = svg.getBoundingClientRect();
       zoomAt(ev.deltaY < 0 ? 1.25 : 0.8, (ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height);
