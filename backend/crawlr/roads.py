@@ -119,32 +119,54 @@ class OvertureRoads:
 
         src = S3_SEGMENTS.format(release=latest_release())
         classes = ", ".join(f"'{c}'" for c in ROAD_CLASSES)
+        # How to get WKB out of the geometry column differs by DuckDB version: 1.x needs
+        # ST_AsWKB (a plain cast fails), 2.x can cast. Try one, then the other.
         sql = f"""
-            SELECT id, names."primary" AS name, class, CAST(geometry AS BLOB) AS wkb
+            SELECT id, names."primary" AS name, class, {{wkb}} AS wkb
             FROM read_parquet('{src}', hive_partitioning = 1)
             WHERE bbox.xmin <= ? AND bbox.xmax >= ?
               AND bbox.ymin <= ? AND bbox.ymax >= ?
               AND subtype = 'road'
               AND class IN ({classes})
         """
+        params = [bbox.east, bbox.west, bbox.north, bbox.south]
         try:
             con = duckdb.connect()
             con.execute("INSTALL httpfs; LOAD httpfs; SET s3_region = 'us-west-2';")
-            rows = con.execute(sql, [bbox.east, bbox.west, bbox.north, bbox.south]).fetchall()
+            try:
+                con.execute("INSTALL spatial; LOAD spatial;")
+            except Exception as exc:  # not essential: DuckDB 2.x can cast without it
+                log.info("DuckDB spatial extension unavailable (%s)", exc)
+            rows = None
+            errors = []
+            for wkb in ("ST_AsWKB(geometry)", "CAST(geometry AS BLOB)"):
+                try:
+                    rows = con.execute(sql.format(wkb=wkb), params).fetchall()
+                    break
+                except duckdb.Error as exc:
+                    errors.append(f"{wkb}: {exc}")
             con.close()
+            if rows is None:
+                raise RoadSourceError("; ".join(errors))
+        except RoadSourceError:
+            raise
         except Exception as exc:
             raise RoadSourceError(f"Overture streets query failed: {exc}") from exc
 
         roads = []
+        bad = 0
         for rid, name, cls, wkb in rows:
             try:
                 lines = parse_wkb_lines(bytes(wkb))
-            except (ValueError, struct.error):
+            except (ValueError, struct.error, TypeError):
+                bad += 1
                 continue
             for n, line in enumerate(lines):
                 if len(line) >= 2:
                     roads.append(Road(id=f"{rid}" + (f"#{n}" if n else ""), name=name or "", cls=cls, coords=line))
-        log.info("Overture: %d streets in %s", len(roads), bbox)
+        if rows and bad == len(rows):
+            raise RoadSourceError("Overture streets came back in a shape Crawlr can't read")
+        log.info("Overture: %d streets in %s (%d unreadable)", len(roads), bbox, bad)
         return roads
 
 
