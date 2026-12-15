@@ -4,21 +4,21 @@
 "use strict";
 
 const KINDS = {
-  bar: { label: "Local bar", color: "#6c3fd1", desc: "Everyday bars with no set style." },
+  bar: { label: "Local bar", color: "#7b61ff", desc: "Everyday bars with no set style." },
   pub: { label: "Pub", color: "#b5651d", desc: "Pubs and taverns: pints on tap, often pub food." },
-  cocktail_bar: { label: "Cocktail bar", color: "#d6336c", desc: "Mixed drinks, usually dimmer and dressier." },
+  cocktail_bar: { label: "Cocktail bar", color: "#ff5fb8", desc: "Mixed drinks, usually dimmer and dressier." },
   wine_bar: { label: "Wine bar", color: "#8e1b3f", desc: "Wine by the glass, often small plates." },
-  craft_beer: { label: "Craft beer", color: "#e8a317", desc: "Breweries, taprooms and beer bars." },
-  bar_grill: { label: "Bar & grill", color: "#2b8a3e", desc: "Bars that double as restaurants." },
+  craft_beer: { label: "Craft beer", color: "#f2a900", desc: "Breweries, taprooms and beer bars." },
+  bar_grill: { label: "Bar & grill", color: "#2ec27e", desc: "Bars that double as restaurants." },
   sports_bar: { label: "Sports bar", color: "#1c7ed6", desc: "Big screens with the game on." },
-  nightclub: { label: "Nightclub", color: "#212529", desc: "Late, loud, with a dance floor." },
-  lounge: { label: "Lounge", color: "#5f3dc4", desc: "Lounges, karaoke and hookah bars." },
-  dive_bar: { label: "Dive bar", color: "#495057", desc: "Cheap and no-frills." },
-  lgbtq_bar: { label: "LGBTQ+ bar", color: "#e64980", desc: "LGBTQ+ bars and clubs." },
+  nightclub: { label: "Nightclub", color: "#111111", desc: "Late, loud, with a dance floor." },
+  lounge: { label: "Lounge", color: "#12b5b0", desc: "Lounges, karaoke and hookah bars." },
+  dive_bar: { label: "Dive bar", color: "#8a8f98", desc: "Cheap and no-frills." },
+  lgbtq_bar: { label: "LGBTQ+ bar", color: "#e63946", desc: "LGBTQ+ bars and clubs." },
 };
 KINDS.beer_bar = KINDS.brewery = KINDS.craft_beer; // older saved crawls
 const kindLabel = (k) => (KINDS[k] || { label: k || "Bar" }).label;
-const kindColor = (k) => (KINDS[k] || { color: "#6c3fd1" }).color;
+const kindColor = (k) => (KINDS[k] || { color: "#7b61ff" }).color;
 
 const LS_CRAWL = "crawlr.crawl";
 const LS_CITY = "crawlr.city";
@@ -739,10 +739,18 @@ function renderKindChips() {
 // which kinds get the stops.
 const split = { kinds: [], shares: {} };
 const PLURAL = (k, n) => {
-  const l = kindLabel(k).toLowerCase();
+  const label = kindLabel(k);
+  const l = /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label; // keep "LGBTQ+"
   if (n === 1) return l;
-  return { craft_beer: "craft beer spots", bar_grill: "bars & grills", lgbtq_bar: "LGBTQ+ bars" }[k] || l + "s";
+  return { craft_beer: "craft beer spots", bar_grill: "bars & grills" }[k] || l + "s";
 };
+
+/** True for colours light enough to need ink text on top. */
+function isLight(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18;
+}
 
 function splitStops() { return Math.max(2, Math.min(10, Number($("#suggest-form").stops.value) || 4)); }
 const SPLIT_MAX = 6; // past this the bar gets too crowded on a phone
@@ -762,8 +770,8 @@ function evenSplit(kinds) {
   split.kinds = kinds;
   split.shares = {};
   const each = Math.floor(100 / kinds.length);
-  kinds.forEach((k) => { split.shares[k] = each; });
-  split.shares[kinds[0]] += 100 - each * kinds.length; // any odd percent goes to the first kind
+  const extra = 100 - each * kinds.length; // spread any leftover percent, one each from the first kind
+  kinds.forEach((k, i) => { split.shares[k] = each + (i < extra ? 1 : 0); });
 }
 
 function renderSplit() {
@@ -782,14 +790,15 @@ function renderSplit() {
 function drawSplit() {
   const bar = $("#split-bar");
   bar.innerHTML = "";
+  const px = (pct) => pct / 100 * (bar.clientWidth || 320); // room for a segment's text, beside the handles
   let acc = 0;
   split.kinds.forEach((k, i) => {
     const seg = document.createElement("div");
     const pct = split.shares[k];
-    seg.className = "split-seg" + (k === "craft_beer" ? " light" : "");
+    seg.className = "split-seg" + (isLight(kindColor(k)) ? " light" : "");
     seg.style.width = pct + "%";
     seg.style.background = kindColor(k);
-    seg.innerHTML = (pct >= 15 ? `<b>${pct}%</b>` : "") + (pct >= 22 ? `<span>${esc(kindLabel(k))}</span>` : "");
+    seg.innerHTML = (px(pct) >= 66 ? `<b>${pct}%</b>` : "") + (px(pct) >= 96 ? `<span>${esc(kindLabel(k))}</span>` : "");
     seg.title = `${kindLabel(k)} ${pct}%`;
     bar.appendChild(seg);
     acc += pct;
@@ -811,6 +820,8 @@ function drawSplit() {
       bar.appendChild(h);
     }
   });
+  $("#split-legend").innerHTML = split.kinds.map((k) =>
+    `<li><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))} <b>${split.shares[k]}%</b></li>`).join("");
   $("#split-sum").innerHTML = `On a ${splitStops()}-bar crawl that's about <b>` +
     splitCounts().filter((r) => r.c).map((r) => `${r.c} ${esc(PLURAL(r.k, r.c))}`).join(", ") + "</b>.";
 }
