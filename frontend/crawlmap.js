@@ -50,7 +50,8 @@ const CrawlMap = (() => {
     return [[s - dLat, w - dLon], [n + dLat, e + dLon]];
   }
 
-  function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true } = {}) {
+  function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true,
+    onNearby = null, onEdgeDrop = null, onEdgeMenu = null } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
     const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
@@ -217,6 +218,16 @@ const CrawlMap = (() => {
         el("path", { d: pathD([[last.lat, last.lon], [data.end.lat, data.end.lon]]), class: "cm-route cm-to-end" }, gRoute);
       }
       if (data.highlight?.length) el("path", { d: pathD(data.highlight), class: "cm-highlight" }, gRoute);
+      // Wide invisible lines over each walk between two stops: drag one onto a bar to add
+      // it there (press and hold first on a touch screen), or right-click / hold for a list.
+      if ((onEdgeDrop || onEdgeMenu) && data.stops.length > 1) {
+        for (let i = 0; i < data.stops.length - 1; i++) {
+          const a = data.stops[i], b = data.stops[i + 1];
+          const walked = (data.legs?.[i]?.steps || []).flatMap((st) => st.path || []);
+          const line = walked.length > 1 ? walked : [[a.lat, a.lon], [b.lat, b.lon]];
+          el("path", { d: pathD(line), class: "cm-edge-hit", "data-leg": i }, gRoute);
+        }
+      }
 
       // Street names: the streets you walk (along the route itself), plus big roads for orientation.
       // Overture splits streets at every crossing, so same-named pieces are chained first.
@@ -259,6 +270,10 @@ const CrawlMap = (() => {
         }
         return g;
       };
+      (data.nearby || []).forEach((b, i) => {
+        const g = mark(b.lat, b.lon, "cm-nearby", `<circle r="7"/>`, onNearby && (() => onNearby(i)), b.name);
+        g.dataset.nearby = i;
+      });
       (data.extras || []).forEach((x, i) => mark(x.lat, x.lon, "cm-extra" + (x.top ? " cm-top" : ""),
         `<circle r="10"/><text dy="0.35em" text-anchor="middle">${i + 1}</text>`, onExtra && (() => onExtra(i)), x.name));
       if (data.end) mark(data.end.lat, data.end.lon, "cm-end", `<circle r="9"/><text dy="0.35em" text-anchor="middle">🏁</text><text class="cm-pin-name" x="14" dy="0.35em"></text>`, null, data.end.name)
@@ -328,12 +343,72 @@ const CrawlMap = (() => {
       if (area && onDraw) onDraw(area);
     }
 
+    // ---- dragging a walk onto a bar ---------------------------------------------
+    let edge = null; // {leg, id, x, y, armed, moved, touch, target, timer}
+    function nearbyAt(ev) {
+      const [x, y] = toMap(ev);
+      let best = null, bestD = 28 / pxPerM(); // within 28 px on screen
+      (data.nearby || []).forEach((b, i) => {
+        const [bx, by] = project(b.lat, b.lon);
+        const d = Math.hypot(bx - x, by - y);
+        if (d < bestD) { best = i; bestD = d; }
+      });
+      return best;
+    }
+    function rubber(ev) {
+      gRoute.querySelector(".cm-rubber")?.remove();
+      if (!ev) return;
+      const a = data.stops[edge.leg], b = data.stops[edge.leg + 1];
+      const [x, y] = toMap(ev);
+      const [pa, pb] = [project(a.lat, a.lon), project(b.lat, b.lon)];
+      el("path", { d: `M${pa[0]} ${pa[1]}L${x} ${y}L${pb[0]} ${pb[1]}`, class: "cm-rubber" }, gRoute);
+    }
+    function setTarget(i) {
+      if (edge.target === i) return;
+      gMarks.querySelector(".cm-target")?.classList.remove("cm-target");
+      edge.target = i;
+      if (i != null) gMarks.querySelector(`[data-nearby="${i}"]`)?.classList.add("cm-target");
+      container.classList.toggle("cm-has-target", i != null);
+    }
+    function endEdge(ev, cancelled = false) {
+      const e = edge;
+      clearTimeout(e.timer);
+      edge = null;
+      rubber(null);
+      gMarks.querySelector(".cm-target")?.classList.remove("cm-target");
+      container.classList.remove("cm-edge-dragging", "cm-has-target");
+      if (cancelled || !e.armed) return;
+      if (e.target != null && onEdgeDrop) onEdgeDrop(e.leg, e.target);
+      else if (!e.moved && onEdgeMenu) onEdgeMenu(e.leg, ev.clientX, ev.clientY); // a tap or hold without dragging: the list
+    }
+
     // ---- pan & zoom ------------------------------------------------------------
     const pointers = new Map();
     if (interactive) {
     let pinch = null, drag = null, lastTap = 0;
+    svg.addEventListener("contextmenu", (ev) => {
+      const hit = ev.target.closest("[data-leg]");
+      if (!hit && !edge) return;
+      ev.preventDefault(); // our own menu instead of the browser's
+      if (hit && !edge && onEdgeMenu) onEdgeMenu(Number(hit.dataset.leg), ev.clientX, ev.clientY);
+    });
     svg.addEventListener("pointerdown", (ev) => {
-      if (ev.target.closest("[role=button]")) return;
+      if (ev.target.closest("[role=button]") || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+      const hit = !mode && ev.target.closest("[data-leg]");
+      if (hit && !edge && !pointers.size && ev.button === 0) {
+        const touch = ev.pointerType !== "mouse";
+        edge = { leg: Number(hit.dataset.leg), id: ev.pointerId, x: ev.clientX, y: ev.clientY, armed: !touch, moved: false, touch, target: null };
+        if (!touch) { svg.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
+        // Touch: a press and hold grabs the walk; moving sooner pans the map as usual.
+        edge.timer = setTimeout(() => {
+          if (!edge) return;
+          edge.armed = true;
+          drag = null;
+          container.classList.add("cm-edge-dragging");
+          navigator.vibrate?.(15);
+          rubber({ clientX: edge.x, clientY: edge.y });
+        }, 450);
+      }
       svg.setPointerCapture(ev.pointerId);
       if (mode && view) {
         if (!sketch && !pointers.size) startSketch(ev);
@@ -353,6 +428,17 @@ const CrawlMap = (() => {
       }
     });
     svg.addEventListener("pointermove", (ev) => {
+      if (edge && ev.pointerId === edge.id) {
+        const far = Math.hypot(ev.clientX - edge.x, ev.clientY - edge.y) > 6;
+        if (!edge.armed) {
+          if (edge.touch && Math.hypot(ev.clientX - edge.x, ev.clientY - edge.y) > 10) { clearTimeout(edge.timer); edge = null; }
+          // (falls through to panning below)
+        } else {
+          if (far) edge.moved = true;
+          if (edge.moved) { container.classList.add("cm-edge-dragging"); rubber(ev); setTarget(nearbyAt(ev)); }
+          return;
+        }
+      }
       if (!pointers.has(ev.pointerId) || !view) return;
       if (sketch) { moveSketch(ev); return; }
       pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
@@ -367,7 +453,7 @@ const CrawlMap = (() => {
         setView([drag.view[0] - (ev.clientX - drag.x) * k, drag.view[1] - (ev.clientY - drag.y) * k, drag.view[2], drag.view[3]]);
       }
     });
-    const up = (ev) => { if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
+    const up = (ev) => { if (edge && ev.pointerId === edge.id) endEdge(ev, ev.type === "pointercancel"); if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
     svg.addEventListener("wheel", (ev) => {

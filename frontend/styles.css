@@ -444,3 +444,25 @@ body.dragging-number, body.dragging-number * { cursor: ew-resize !important; use
 }
 .donate:hover { background: var(--tint-pink); }
 .donate:active { transform: translate(2px, 2px); box-shadow: none; }
+
+/* adding bars from the crawl map */
+.map-tip { margin: 8px 0 0; }
+.cm-edge-hit { fill: none; stroke: transparent; stroke-width: 26; stroke-linecap: round; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: grab; }
+.cm-edge-dragging .cm-svg, .cm-edge-dragging .cm-edge-hit { cursor: grabbing; }
+.cm-rubber { fill: none; stroke: var(--ink); stroke-width: 3; stroke-dasharray: 7 6; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.cm-nearby { cursor: pointer; }
+.cm-nearby circle { fill: #fff; stroke: #6f6658; stroke-width: 2; transition: r 120ms ease; }
+.cm-edge-dragging .cm-nearby circle { stroke: var(--ink); fill: var(--tint-pink); }
+.cm-nearby.cm-target circle { r: 12; fill: var(--pink); stroke: var(--ink); stroke-width: 3; animation: cm-target 0.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+@keyframes cm-target { 50% { transform: scale(1.25); } }
+.map-menu {
+  position: fixed; z-index: 50; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
+  background: var(--card); border: var(--bw) solid var(--ink); border-radius: var(--radius); box-shadow: var(--shadow);
+  max-height: 60vh; overflow-y: auto;
+}
+@media (min-width: 900px) { .map-menu { right: auto; bottom: auto; width: 360px; } }
+.map-menu-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 12px 8px; border-bottom: var(--bw) solid var(--ink); }
+.map-menu ul { list-style: none; margin: 0; padding: 0; }
+.map-menu li + li { border-top: 1px solid var(--hair); }
+.map-menu li button { width: 100%; min-height: var(--tap); display: grid; gap: 2px; text-align: left; padding: 10px 12px; border: 0; background: none; cursor: pointer; font-weight: 700; }
+.map-menu li button:hover, .map-menu li button:active { background: var(--tint-yellow); }

@@ -15,7 +15,14 @@ stops, the walking route and the streets around it, no map tiles), step-by-step
 walking directions ("Turn left onto Queen Street West, 190 m"), and a **Show me**
 button that puts your position on the map (it stays on your phone). Under **Edit
 stops** you can swap a stop from a list of bars that still fit, reorder, remove,
-add a bar or set times, then save and share it.
+add a bar or set times, then save and share it. Other bars near the crawl show as
+white dots on the map: tap one to add it, or drag a walk between two stops onto it
+(on a phone, press and hold the walk first; right-click or hold a walk for a list).
+
+Under **Where?** you can also **draw the area on a map** (trace a shape or drag out
+a circle) and Crawlr only uses bars inside it. Number boxes can be dragged: right or
+up to increase, left or down to decrease (sideways only on phones, so the page still
+scrolls).
 
 ## Run it
 
