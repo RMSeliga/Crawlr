@@ -472,13 +472,92 @@ function addStop(bar) {
   crawlChanged({ fit: true });
 }
 
-function moveStop(i, delta) {
-  const stops = state.crawl.stops, j = i + delta;
-  if (j < 0 || j >= stops.length) return;
-  [stops[i], stops[j]] = [stops[j], stops[i]];
+function moveStopTo(from, to) {
+  if (from === to) return;
+  const [s] = state.crawl.stops.splice(from, 1);
+  state.crawl.stops.splice(to, 0, s);
   closeSwap();
   state.crawl.id = null;
   crawlChanged();
+}
+
+// ------------------------------------------------------------------ stop lists
+// The crawl, Build-your-own and each plan option list their stops the same way: a card per
+// stop with a drag handle and its number, the walk to the next stop between cards, and a ✕
+// (with a mouse) or a swipe left (on a phone) to remove it.
+
+/** One stop card. metaHtml is already escaped; extra goes under it; buttons sit before the ✕. */
+function stopRow(n, name, metaHtml, { extra = "", buttons = "", compact = false } = {}) {
+  const li = document.createElement("li");
+  li.className = "stop swipe-row" + (compact ? " compact" : "");
+  li.innerHTML = `
+    <button type="button" class="drag-handle" aria-label="Move ${esc(name)}: drag, or use the up and down arrow keys" title="Drag to reorder">⠿</button>
+    <div class="num">${n}</div>
+    <div class="stop-main"><div class="name">${esc(name)}</div><div class="meta">${metaHtml}</div>${extra}</div>
+    <div class="btns">${buttons}<button class="rm" type="button" title="Remove" aria-label="Remove ${esc(name)}">✕</button></div>`;
+  return li;
+}
+
+/** The walk between two stop cards. */
+function legRow(text, tooLong = false) {
+  const li = document.createElement("li");
+  li.className = "leg" + (tooLong ? " too-long" : "");
+  li.textContent = text;
+  return li;
+}
+
+/** Drag a list's stop cards by their handle to reorder them, with touch or a mouse; the
+    handle doesn't scroll the page, so the rest of the card still does. Arrow keys on a
+    focused handle move it one place. onMove(from, to) gets indexes among the cards; it is
+    called with from === to after a drag that ended where it started, to redraw the list. */
+function sortable(list, onMove, current = () => list) {
+  if (list.dataset.sortable) return;
+  list.dataset.sortable = "1";
+  const cards = () => [...list.querySelectorAll(":scope > li.stop")];
+  // current(): the list after onMove redrew it (a plan option draws a new one).
+  const refocus = (to) => requestAnimationFrame(() => current()?.querySelectorAll(":scope > li.stop")[to]?.querySelector(".drag-handle")?.focus());
+  list.addEventListener("keydown", (e) => {
+    const handle = e.target.closest(".drag-handle");
+    if (!handle || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    const from = cards().indexOf(handle.closest("li")), to = from + (e.key === "ArrowUp" ? -1 : 1);
+    if (to < 0 || to >= cards().length) return;
+    onMove(from, to);
+    refocus(to);
+  });
+  list.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(".drag-handle");
+    const li = handle?.closest("li.stop");
+    if (!li || li.parentElement !== list || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    const from = cards().indexOf(li);
+    list.classList.add("sorting"); // hides the walks between cards while dragging
+    li.classList.add("dragging");
+    const grab = e.clientY - li.getBoundingClientRect().top;
+    // Moving the card in the page drops pointer capture, so follow the pointer on the window.
+    const place = (y) => {
+      li.style.transform = "";
+      const others = cards().filter((x) => x !== li);
+      const before = others.find((x) => { const r = x.getBoundingClientRect(); return y < r.top + r.height / 2; });
+      if (before) { if (li.nextElementSibling !== before) list.insertBefore(li, before); }
+      else if (others.length) others[others.length - 1].after(li);
+      li.style.transform = `translateY(${y - grab - li.getBoundingClientRect().top}px)`;
+    };
+    const move = (ev) => { if (ev.pointerId === e.pointerId) place(ev.clientY); };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      li.style.transform = "";
+      li.classList.remove("dragging");
+      list.classList.remove("sorting");
+      onMove(from, ev.type === "pointercancel" ? from : cards().indexOf(li));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  });
 }
 
 function removeStop(i) {
@@ -516,7 +595,7 @@ function swipeToRemove(li, onRemove) {
   let sw = null;
   const reset = () => { li.classList.remove("swiping", "swipe-armed"); li.style.removeProperty("--dx"); };
   li.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" || e.target.closest("input")) return;
+    if (e.pointerType === "mouse" || e.target.closest("input, .drag-handle")) return;
     sw = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, on: false };
   });
   li.addEventListener("pointermove", (e) => {
@@ -667,32 +746,15 @@ function renderStops() {
       const leg = times[i].leg;
       const est = leg ? leg.walk_min : estimateWalk(stops[i - 1].bar, s.bar);
       const dist = leg ? leg.distance_m : haversine(stops[i - 1].bar.lat, stops[i - 1].bar.lon, s.bar.lat, s.bar.lon) * 1.3;
-      const li = document.createElement("li");
-      li.className = "leg" + (est > maxWalk ? " too-long" : "");
-      li.textContent = `🚶 ${Math.max(1, Math.round(est))} min · ${fmtDist(dist)}${leg ? "" : " (estimate)"}`;
-      ol.appendChild(li);
+      ol.appendChild(legRow(`🚶 ${Math.max(1, Math.round(est))} min · ${fmtDist(dist)}${leg ? "" : " (estimate)"}`, est > maxWalk));
     }
-    const li = document.createElement("li");
-    li.className = "stop";
-    li.innerHTML = `
-      <div class="num">${i + 1}</div>
-      <div>
-        <div class="name">${esc(s.bar.name)}</div>
-        <div class="meta">${esc(kindLabel(s.bar.kind))} · ${times[i].arrive}–${times[i].leave}</div>
-        <div class="meta stay">Stay <input type="number" min="5" max="300" step="5" value="${s.stay_min}" inputmode="numeric" aria-label="Minutes at ${esc(s.bar.name)}"> min</div>
-      </div>
-      <div class="btns">
-        <button class="swap" type="button" title="Find a bar to swap in" aria-label="Find a swap">Swap</button>
-        <button type="button" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
-        <button type="button" title="Move down" aria-label="Move down" ${i === stops.length - 1 ? "disabled" : ""}>↓</button>
-        <button class="rm" type="button" title="Remove" aria-label="Remove">✕</button>
-      </div>`;
-    const [swapBtn, up, down, rm] = li.querySelectorAll("button");
-    swapBtn.onclick = () => openSwap(i);
+    const li = stopRow(i + 1, s.bar.name, `${esc(kindLabel(s.bar.kind))} · ${times[i].arrive}–${times[i].leave}`, {
+      extra: `<div class="meta stay">Stay <input type="number" min="5" max="300" step="5" value="${s.stay_min}" inputmode="numeric" aria-label="Minutes at ${esc(s.bar.name)}"> min</div>`,
+      buttons: `<button class="swap" type="button" title="Find a bar to swap in" aria-label="Find a swap for ${esc(s.bar.name)}">Swap</button>`,
+    });
+    li.querySelector(".swap").onclick = () => openSwap(i);
     if (state.swap?.index === i) li.classList.add("swapping");
-    up.onclick = () => moveStop(i, -1);
-    down.onclick = () => moveStop(i, 1);
-    rm.onclick = () => removeStop(i);
+    li.querySelector(".rm").onclick = () => removeStop(i);
     swipeToRemove(li, () => removeStop(i));
     li.querySelector(".name").onclick = () => focusStop(i);
     li.querySelector("input").onchange = (ev) => {
@@ -703,6 +765,7 @@ function renderStops() {
     };
     ol.appendChild(li);
   });
+  sortable(ol, (from, to) => (from === to ? renderStops() : moveStopTo(from, to)));
   $("#stops-empty").hidden = stops.length > 0;
   $("#save-btn").disabled = stops.length === 0;
 }
@@ -1141,7 +1204,7 @@ function renderSuggestions() {
       <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted sug-sum"></span></div>
       ${sug.where ? `<p class="sug-where">${esc(sug.where)}</p>` : ""}
       <div class="sug-map-wrap"><div class="sug-map"></div><div class="sug-filter"></div></div>
-      <p class="muted small sug-tip" hidden>Tap a dot to see the bar, or a walk to add one. Hold a numbered stop to remove it. Two fingers move the map.</p>
+      <p class="muted small sug-tip" hidden>Tap a dot to see the bar, or a walk to add one. Two fingers move the map.</p>
       <div class="sug-body"></div>
       <button type="button" class="primary use">Use this crawl</button>`;
     card.querySelector(".use").onclick = () => useSuggestion(i);
@@ -1155,7 +1218,7 @@ function renderSuggestions() {
       interactive: false,
       cooperative: true,
       label: `Map of option ${i + 1}`,
-      onStop: (n) => { const li = card.querySelectorAll(".sug-body ol > li")[n]; if (li) flash(li); },
+      onStop: (n) => { const li = card.querySelectorAll(".sug-stops > li.stop")[n]; if (li) flash(li); },
       onNearby: (n) => barInfo(stopBars(), p.nearby[n], add),
       onEdgeDrop: (leg, n) => add(p.nearby[n], leg + 1),
       onEdgeMenu: (leg) => edgeMenu(stopBars(), p.nearby, leg, add),
@@ -1173,12 +1236,21 @@ function drawSuggestion(i, { refit = false } = {}) {
   const walk = sug.stops.reduce((sum, s) => sum + (s.walk_min_from_prev || 0), 0);
   p.card.querySelector(".sug-sum").textContent = `${sug.stops.length} bars · ~${Math.round(walk)} min walking`;
   p.card.querySelector(".sug-body").innerHTML = `
-    <ol>${sug.stops.map((s) => `<li><b>${esc(s.bar.name)}</b> <span class="muted">${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}${s.walk_min_from_prev != null ? ` · 🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev))} min` : ""}</span></li>`).join("")}</ol>
+    <ol class="stops sug-stops"></ol>
     ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
-    ${sug.added?.length || sug.removed?.length
+    ${sug.added?.length || sug.removed?.length || sug.reordered
     // The planner's reasons describe the option as suggested, so an edited one shows what changed instead.
-    ? `<p class="sug-added">${[sug.added?.length && `You added ${esc(sug.added.join(", "))}.`, sug.removed?.length && `You removed ${esc(sug.removed.join(", "))}.`].filter(Boolean).join(" ")} Times and walks are estimates until you use this crawl.</p>`
+    ? `<p class="sug-added">${[sug.added?.length && `You added ${esc(sug.added.join(", "))}.`, sug.removed?.length && `You removed ${esc(sug.removed.join(", "))}.`, sug.reordered && "You changed the order."].filter(Boolean).join(" ")} Times and walks are estimates until you use this crawl.</p>`
     : `<ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`}`;
+  const ol = p.card.querySelector(".sug-stops");
+  sug.stops.forEach((s, n) => {
+    if (n > 0) ol.appendChild(legRow(`🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev || 0))} min`));
+    const li = stopRow(n + 1, s.bar.name, `${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}`, { compact: true });
+    li.querySelector(".rm").onclick = () => removeFromSuggestion(i, n);
+    swipeToRemove(li, () => removeFromSuggestion(i, n));
+    ol.appendChild(li);
+  });
+  sortable(ol, (from, to) => (from === to ? drawSuggestion(i) : moveInSuggestion(i, from, to)), () => previews[i]?.card.querySelector(".sug-stops"));
   const stops = sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: s.bar.name }));
   const all = barsNear(sug.stops.map((s) => s.bar), PREVIEW_NEARBY_M, 60);
   p.nearby = p.filter.apply(all);
@@ -1205,11 +1277,27 @@ function addToSuggestion(i, bar, pos) {
   setStatus(`Added ${bar.name} to option ${i + 1} as stop ${pos + 1}.`, "info", 3000);
 }
 
+/** Move one option's stop from one position to another, with undo. */
+function moveInSuggestion(i, from, to) {
+  const sug = state.suggestions[i];
+  const before = structuredClone(sug);
+  const start = sug.stops[0].arrive_at || $("#start-time")?.value || "20:00";
+  const [stop] = sug.stops.splice(from, 1);
+  sug.stops.splice(to, 0, stop);
+  sug.reordered = true;
+  retimeSuggestion(sug, 0, start, { all: true });
+  drawSuggestion(i, { refit: true });
+  toast(`Moved ${stop.bar.name} to stop ${to + 1}`, () => {
+    state.suggestions[i] = before;
+    drawSuggestion(i, { refit: true });
+  });
+}
+
 /** Take stop n out of one option (an option keeps at least 2 bars), with undo. */
 function removeFromSuggestion(i, n) {
   const sug = state.suggestions[i], stop = sug.stops[n];
   if (!stop) return;
-  if (sug.stops.length <= 2) { toast("A crawl needs at least 2 bars."); return; }
+  if (sug.stops.length <= 2) { toast("A crawl needs at least 2 bars."); drawSuggestion(i); return; }
   const before = structuredClone(sug);
   const start = sug.stops[0].arrive_at || $("#start-time")?.value || "20:00";
   sug.stops.splice(n, 1);
@@ -1226,14 +1314,15 @@ function removeFromSuggestion(i, n) {
 
 /** After stop pos went in: estimate the walks next to it (straight line x1.3 at 80 m/min,
     as the planner estimates) and shift every arrival and leaving time. */
-function retimeSuggestion(sug, pos, start, { removed = false } = {}) {
+function retimeSuggestion(sug, pos, start, { removed = false, all = false } = {}) {
   const st = sug.stops;
   const walkMin = (a, b) => (haversine(a.lat, a.lon, b.lat, b.lon) * 1.3) / 80;
   // Inserting at pos changes the walks into pos and pos + 1; removing changes the one into pos.
-  for (const k of removed ? [pos] : [pos, pos + 1]) {
+  // A reorder (all) re-estimates every walk.
+  for (const k of all ? st.keys() : removed ? [pos] : [pos, pos + 1]) {
     if (st[k]) st[k].walk_min_from_prev = k ? walkMin(st[k - 1].bar, st[k].bar) : null;
   }
-  if (sug.end_leg && pos >= st.length - (removed ? 0 : 1)) sug.end_leg.walk_min = walkMin(st[st.length - 1].bar, sug.end_leg);
+  if (sug.end_leg && (all || pos >= st.length - (removed ? 0 : 1))) sug.end_leg.walk_min = walkMin(st[st.length - 1].bar, sug.end_leg);
   let t = toMin(start);
   st.forEach((s, k) => {
     const stay = s.arrive_at && s.leave_at ? ((toMin(s.leave_at) - toMin(s.arrive_at) + 1440) % 1440) || defaultStay() : defaultStay();
@@ -1604,13 +1693,6 @@ function addToDraft(bar) {
   q.focus({ preventScroll: true });
 }
 
-function moveDraft(i, delta) {
-  const d = [...state.draft], j = i + delta;
-  if (j < 0 || j >= d.length) return;
-  [d[i], d[j]] = [d[j], d[i]];
-  setDraft(d);
-}
-
 const walkOf = (bars) => bars.slice(1).reduce((sum, b, i) => sum + estimateWalk(bars[i], b), 0);
 
 /** Reorder to the least walking, keeping the first bar where the crawl starts. */
@@ -1667,30 +1749,22 @@ function renderBuild() {
   const d = state.draft;
   ol.innerHTML = "";
   d.forEach((b, i) => {
-    if (i > 0) {
-      const li = document.createElement("li");
-      li.className = "leg";
-      li.textContent = `🚶 about ${Math.max(1, Math.round(estimateWalk(d[i - 1], b)))} min · ${fmtDist(haversine(d[i - 1].lat, d[i - 1].lon, b.lat, b.lon) * 1.3)}`;
-      ol.appendChild(li);
-    }
-    const li = document.createElement("li");
-    li.className = "stop";
-    li.innerHTML = `
-      <div class="num">${i + 1}</div>
-      <div>
-        <div class="name">${esc(b.name)}</div>
-        <div class="meta">${esc(kindLabel(b.kind))}${b.address ? " · " + esc(b.address) : ""}</div>
-      </div>
-      <div class="btns">
-        <button type="button" title="Move up" aria-label="Move ${esc(b.name)} up" ${i === 0 ? "disabled" : ""}>↑</button>
-        <button type="button" title="Move down" aria-label="Move ${esc(b.name)} down" ${i === d.length - 1 ? "disabled" : ""}>↓</button>
-        <button class="rm" type="button" title="Remove" aria-label="Remove ${esc(b.name)}">✕</button>
-      </div>`;
-    const [up, down, rm] = li.querySelectorAll("button");
-    up.onclick = () => moveDraft(i, -1);
-    down.onclick = () => moveDraft(i, 1);
-    rm.onclick = () => { setDraft(d.filter((_, j) => j !== i)); renderBuildResults(); };
+    if (i > 0) ol.appendChild(legRow(`🚶 about ${Math.max(1, Math.round(estimateWalk(d[i - 1], b)))} min · ${fmtDist(haversine(d[i - 1].lat, d[i - 1].lon, b.lat, b.lon) * 1.3)}`));
+    const li = stopRow(i + 1, b.name, `${esc(kindLabel(b.kind))}${b.address ? " · " + esc(b.address) : ""}`);
+    const remove = () => {
+      setDraft(d.filter((_, j) => j !== i));
+      renderBuildResults();
+      toast(`Removed ${b.name}`, () => { setDraft(d); renderBuildResults(); });
+    };
+    li.querySelector(".rm").onclick = remove;
+    swipeToRemove(li, remove);
     ol.appendChild(li);
+  });
+  sortable(ol, (from, to) => {
+    if (from === to) { renderBuild(); return; }
+    const next = [...state.draft];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setDraft(next);
   });
   $("#picked-title").textContent = d.length ? `Your bars (${d.length})` : "Your bars";
   $("#build-empty").hidden = d.length > 0;

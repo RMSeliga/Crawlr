@@ -155,8 +155,8 @@ button.small, .small button { min-height: 32px; padding: 3px 10px; font-size: 0.
 /* ---- stops ---- */
 .stops { list-style: none; padding: 0; margin: 10px 0; }
 .stop {
-  display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center;
-  padding: 10px; border: var(--bw) solid var(--ink); border-radius: var(--radius);
+  display: grid; grid-template-columns: 28px 30px 1fr auto; gap: 8px; align-items: center;
+  padding: 10px 10px 10px 4px; border: var(--bw) solid var(--ink); border-radius: var(--radius);
   background: var(--card); box-shadow: var(--shadow-sm);
 }
 .stop .num {
@@ -178,8 +178,20 @@ button.small, .small button { min-height: 32px; padding: 3px 10px; font-size: 0.
 .stop.swapping { background: var(--tint-yellow); box-shadow: var(--shadow); }
 .leg {
   list-style: none; color: var(--muted); font-size: 0.85rem; font-weight: 500;
-  padding: 6px 0 6px 20px; margin-left: 24px; border-left: 3px dotted var(--ink);
+  padding: 6px 0 6px 20px; margin-left: 50px; border-left: 3px dotted var(--ink);
 }
+.stop .stop-main { min-width: 0; }
+.stop .drag-handle {
+  width: 28px; height: 40px; padding: 0; border: 0; background: none; box-shadow: none;
+  color: var(--muted); font-size: 1.15rem; font-weight: 800; border-radius: var(--r-sm);
+}
+.stop .drag-handle:hover, .stop .drag-handle:focus-visible { color: var(--ink); background: var(--tint-yellow); }
+/* the compact cards inside a plan option */
+.card ol.sug-stops { padding: 0; margin: 10px 0 6px; }
+.stop.compact { padding: 6px 8px 6px 2px; box-shadow: none; border-radius: var(--r-sm); gap: 6px; grid-template-columns: 28px 26px 1fr auto; }
+.stop.compact .num { width: 26px; height: 26px; font-size: 0.8rem; }
+.stop.compact .btns button { min-width: 30px; height: 30px; }
+.sug-stops .leg { padding: 3px 0 3px 14px; margin-left: 46px; font-size: 0.8rem; }
 .leg.too-long { color: var(--danger); font-weight: 700; border-left-color: var(--danger); }
 .totals { background: var(--ink); color: #fff; border-radius: var(--radius); padding: 12px 14px; font-size: 0.92rem; font-weight: 500; }
 .actions { margin-top: 14px; }
@@ -541,20 +553,26 @@ fieldset:has(.split-wrap) { min-width: 0; } /* fieldsets otherwise grow to fit t
 .cm-stop-x { cursor: pointer; }
 .cm-stop-x circle { fill: var(--danger); stroke: var(--ink); stroke-width: 2; }
 .cm-stop-x path { stroke: #fff; stroke-width: 2.4; stroke-linecap: round; }
-/* removing a stop from the list: swipe left on a phone, ✕ with a mouse */
-.stop { position: relative; overflow: hidden; touch-action: pan-y; }
-.stop > * { transition: transform 160ms ease; }
-.stop.swiping > * { transform: translateX(var(--dx, 0)); transition: none; }
-.stop.swiping.gone > * { transition: transform 160ms ease; }
-.stop.swiping { background: var(--tint-red); }
-.stop.swiping::after { content: "Remove"; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font-weight: 800; color: var(--danger); pointer-events: none; }
-.stop.swipe-armed { background: var(--danger); }
-.stop.swipe-armed::after { color: #fff; }
+/* removing a stop from a list: swipe left on a phone, ✕ with a mouse */
+.swipe-row { position: relative; overflow: hidden; touch-action: pan-y; }
+.swipe-row > * { transition: transform 160ms ease; }
+.swipe-row.swiping > * { transform: translateX(var(--dx, 0)); transition: none; }
+.swipe-row.swiping.gone > * { transition: transform 160ms ease; }
+.swipe-row.swiping { background: var(--tint-red); }
+.swipe-row.swiping::after { content: "Remove"; position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font-weight: 800; color: var(--danger); pointer-events: none; }
+.swipe-row.swipe-armed { background: var(--danger); }
+.swipe-row.swipe-armed::after { color: #fff; }
 .swipe-tip { display: none; }
 @media (pointer: coarse) {
   .stop .btns button.rm { display: none; }
   .swipe-tip { display: block; margin: -4px 0 8px; }
 }
+/* dragging a stop card by its handle */
+.drag-handle { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.sorting, .sorting * { cursor: grabbing !important; }
+.sorting > .leg { display: none; }
+.sorting > li.stop + li.stop { margin-top: 6px; }
+li.stop.dragging { z-index: 5; box-shadow: var(--shadow); background: var(--tint-yellow); transition: none; }
 /* "Removed … · Undo" */
 .toast {
   position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60;
