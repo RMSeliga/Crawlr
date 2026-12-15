@@ -84,6 +84,8 @@ GitHub Actions runs both suites as parallel jobs on every push and pull request.
 | Subway stations | `backend/crawlr/transit.py` | From Overture, cached per city, for "end near a subway station" |
 | Storage | `backend/crawlr/store.py` | SQLite at `%USERPROFILE%\.crawlr\data\crawlr.db` |
 | Sharing | `backend/crawlr/sharing.py` | Links for friends, RSVPs, suggestions, votes, link previews |
+| Calendar | `backend/crawlr/ics.py` | A dated crawl as an `.ics` event |
+| Rate limits | `backend/crawlr/ratelimit.py` | Per-address limits on the API and share pages |
 | Frontend | `frontend/` | Plain HTML/JS, no build step. `crawlmap.js` draws the crawl map as SVG. `shared.*` is the friends' page (still Leaflet) |
 
 Runtime data and the Python environment live outside OneDrive on purpose, so
@@ -104,7 +106,8 @@ OneDrive never syncs thousands of package files or a database mid-write.
 
 `CRAWLR_BAR_PROVIDER`, `CRAWLR_WALK_ROUTER` (`osrm` or `estimate`),
 `CRAWLR_DATA_DIR`, `CRAWLR_CITY_REFRESH_DAYS`, `CRAWLR_MAX_CITY_AREA_KM2`,
-`CRAWLR_PUBLIC_BASE_URL`.
+`CRAWLR_PUBLIC_BASE_URL`, `CRAWLR_RATE_LIMITS` (`on` or `off`),
+`CRAWLR_TRUST_X_REAL_IP` (`1` on Railway, whose proxy sets `X-Real-IP`).
 See `backend/crawlr/config.py`.
 
 ## Sharing a crawl
@@ -122,8 +125,17 @@ Later saves update the same link. The browser that created the crawl is the
 organiser; the builder also shows a private organiser link for your other
 devices. "Turn off this link" on the shared page replaces it with a new one.
 
-Shared pages carry Open Graph tags and a 1200x630 preview image, so the link
-shows a card in WhatsApp, iMessage and similar. Chat apps and friends can only
+Shared pages carry Open Graph tags and a 1200x630 preview image (title, date,
+stops and a small map of the route over the real streets), so the link shows a
+card in WhatsApp, iMessage and similar. A crawl with a date also has
+**Add to calendar** (`/c/<slug>/crawl.ics`), in the crawl's local time.
+
+The API and share pages are rate limited per visitor address (behind the
+Cloudflare tunnel, the address Cloudflare reports; on Railway, `X-Real-IP` when
+`CRAWLR_TRUST_X_REAL_IP=1`; never `X-Forwarded-For`). The limits are in
+`backend/crawlr/ratelimit.py`: tight for slow or outside-service calls (city
+loading, address search), generous for page views and votes, since friends on
+the same bar Wi-Fi share one address. Static files are never limited. Chat apps and friends can only
 reach the link once Crawlr runs on a public address; set
 `CRAWLR_PUBLIC_BASE_URL` (e.g. `https://crawlr.example.com`) there so links and
 previews use it.

@@ -40,3 +40,12 @@ USER_AGENT = os.environ.get("CRAWLR_USER_AGENT", "Crawlr/0.1 (personal bar crawl
 # Walking estimate used for planning (straight line x detour factor, at walking speed).
 WALK_SPEED_M_PER_MIN = 80.0  # about 4.8 km/h
 WALK_DETOUR_FACTOR = 1.3
+
+# Per-address rate limits on the API and share pages (see ratelimit.py). "off" turns
+# them off, e.g. for load testing on this computer.
+RATE_LIMITS = os.environ.get("CRAWLR_RATE_LIMITS", "on").lower() not in ("off", "0", "false", "no")
+
+# Behind a host whose edge proxy sets X-Real-IP to the visitor's address (Railway
+# overwrites it on every request), set this to 1 so rate limits count visitors, not the
+# proxy. Leave it off anywhere else: a visitor could send the header themselves.
+TRUST_X_REAL_IP = os.environ.get("CRAWLR_TRUST_X_REAL_IP", "").lower() in ("1", "on", "true", "yes")

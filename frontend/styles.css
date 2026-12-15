@@ -127,6 +127,8 @@ input[type=range] { width: 100%; height: 28px; }
 
 .time-label { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--muted); font-weight: 600; font-size: 0.9rem; }
 .time-label input, .time-label select { width: auto; }
+.when-row { margin: 10px 0 12px; }
+.when-row label { color: var(--muted); font-weight: 600; font-size: 0.9rem; }
 
 /* ---- buttons ---- */
 button.primary, button.ghost, a.button, .results button, .city-form button {

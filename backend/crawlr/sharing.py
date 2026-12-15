@@ -34,9 +34,10 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
-from . import config
+from . import config, ics
 from .geo import format_hhmm, haversine_m, parse_hhmm
 from .models import Bar, Crawl, Stop
+from .ratelimit import client_key
 
 log = logging.getLogger(__name__)
 
@@ -275,15 +276,6 @@ class JoinLimiter:
 JOIN_LIMITER = JoinLimiter()
 
 
-def client_key(request: Request) -> str:
-    """The caller's address. Behind the Cloudflare tunnel every request arrives from this
-    computer, so there the visitor's address comes from Cloudflare's header."""
-    host = request.client.host if request.client else ""
-    if host in ("127.0.0.1", "::1", "localhost", "testclient"):
-        return request.headers.get("cf-connecting-ip") or host
-    return host
-
-
 def can_read_crawl(db_path: Path, crawl_id: str, edit_token: str | None) -> bool:
     """Whether the builder may read a crawl by id. A crawl that has a share link is the
     organiser's: it needs the edit token. Friends go through the share link instead."""
@@ -324,9 +316,10 @@ def reschedule(crawl: Crawl, walking_router) -> Crawl:
 
 
 # --------------------------------------------------------------------------- router
-def build_router(get_store, get_router) -> APIRouter:
-    """``get_store()`` returns the builder's Store (crawls, bars) and ``get_router()`` the
-    walking router. They are looked up on each request, so tests can swap them.
+def build_router(get_store, get_router, get_roads=None) -> APIRouter:
+    """``get_store()`` returns the builder's Store (crawls, bars), ``get_router()`` the
+    walking router and ``get_roads()`` the street cache drawn on the preview image (None:
+    no streets). They are looked up on each request, so tests can swap them.
     Sharing keeps its own tables in the same SQLite file as the store."""
     _share_stores: dict[Path, ShareStore] = {}
 
@@ -776,6 +769,48 @@ def build_router(get_store, get_router) -> APIRouter:
         page = template.replace("<!--OG_META-->", meta).replace("<!--TITLE-->", html.escape(f"{title} · Crawlr"))
         return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-cache"})
 
+    @api.get("/c/{slug}/crawl.ics", include_in_schema=False)
+    def calendar_file(slug: str, request: Request):
+        """The crawl as a calendar event, for "Add to calendar"."""
+        with shares().conn() as con:
+            row = share_row(con, slug=slug)
+        crawl = load_crawl(row["crawl_id"])
+        if not crawl.date:
+            raise HTTPException(409, "This crawl has no date yet, so it can't go in a calendar")
+        body = ics.crawl_ics(crawl, url=f"{base_url(request)}/c/{slug}", uid=f"{row['crawl_id']}@crawlr")
+        return Response(body, media_type="text/calendar; charset=utf-8", headers={
+            "Content-Disposition": f'inline; filename="{ics.filename(crawl)}"',
+            "Cache-Control": "no-cache",
+        })
+
+    def preview_map(crawl: Crawl) -> tuple[list, list]:
+        """Streets and the walking line for the preview's map. Either may be empty: the
+        image still works without them (a new area, or an outside service is down)."""
+        pts = [(s.bar.lat, s.bar.lon) for s in crawl.stops if s.bar]
+        if not pts:
+            return [], []
+        line = pts
+        if len(pts) > 1:
+            try:
+                geometry = get_router().route(pts).geometry
+                if len(geometry) > 1:
+                    line = [tuple(p) for p in geometry]
+            except Exception as exc:  # router down: straight lines between stops
+                log.info("Preview route failed, drawing straight lines: %s", exc)
+        roads_out = []
+        cache = get_roads() if get_roads else None
+        if cache is not None:
+            box = preview_bbox(line)
+            from .geo import bbox_area_km2
+            from .roads import RoadSourceError
+
+            if bbox_area_km2(box.south, box.west, box.north, box.east) <= PREVIEW_MAX_AREA_KM2:
+                try:
+                    roads_out = cache.roads(box)
+                except (RoadSourceError, ValueError) as exc:
+                    log.info("Preview streets failed, drawing the route only: %s", exc)
+        return roads_out, line
+
     @api.get("/c/{slug}/preview.png", include_in_schema=False)
     def preview(slug: str):
         with shares().conn() as con:
@@ -783,20 +818,36 @@ def build_router(get_store, get_router) -> APIRouter:
         crawl = load_crawl(row["crawl_id"])
         cache_dir = config.DATA_DIR / "previews"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        path = cache_dir / f"{row['crawl_id']}-{_hash(row['updated_at'])[:10]}.png"
+        path = cache_dir / f"{row['crawl_id']}-{_hash(row['updated_at'])[:10]}-v{PREVIEW_VERSION}.png"
         if not path.exists():
             for old in cache_dir.glob(f"{row['crawl_id']}-*.png"):
                 old.unlink(missing_ok=True)
-            path.write_bytes(render_preview(crawl))
+            roads_list, line = preview_map(crawl)
+            path.write_bytes(render_preview(crawl, roads=roads_list, route=line))
         return Response(path.read_bytes(), media_type="image/png",
                         headers={"Cache-Control": "public, max-age=300"})
 
     return api
 
 
+def nice_date(value: str | None) -> str | None:
+    """'2026-12-19' -> 'Sat 19 Dec'."""
+    if not value:
+        return None
+    from datetime import date
+
+    d = date.fromisoformat(value)
+    return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}"
+
+
+def _when(crawl: Crawl) -> str:
+    day = nice_date(crawl.date)
+    return f"{day}, starts {crawl.start_time}" if day else f"Starts {crawl.start_time}"
+
+
 def _describe(crawl: Crawl, going: int) -> str:
     n = len(crawl.stops)
-    parts = [f"Starts {crawl.start_time}", f"{n} bar{'s' if n != 1 else ''}"]
+    parts = [_when(crawl), f"{n} bar{'s' if n != 1 else ''}"]
     if crawl.total_walk_min:
         parts.append(f"about {round(crawl.total_walk_min)} min walking")
     if going:
@@ -809,20 +860,62 @@ def _describe(crawl: Crawl, going: int) -> str:
 
 
 # --------------------------------------------------------------------------- preview image
-def render_preview(crawl: Crawl) -> bytes:
-    """1200x630 PNG for chat-app link previews: name, stops, and the route as dots.
+PREVIEW_VERSION = 2  # bump when the drawing changes, so cached images are redrawn
+PREVIEW_MAX_AREA_KM2 = 30  # bigger crawls get the route without streets
+PREVIEW_W, PREVIEW_H = 1200, 630
+# The map panel, in image pixels: right-hand side of the card.
+MAP_BOX = (676, 40, 1160, 590)
+MAP_PAD = 70  # keep stop markers this far from the panel's edge
 
-    Drawn without map tiles so it is free, fast and works in any city.
-    """
+# Colours from the app's style (frontend/styles.css).
+PAPER, INK, MUTED, YELLOW, PINK = (255, 244, 224), (17, 17, 17), (79, 74, 66), (255, 214, 10), (255, 95, 184)
+MAP_BG, ROAD, ROAD_EDGE = (239, 227, 203), (255, 253, 247), (196, 182, 154)
+ROAD_WIDTH = {"motorway": 9, "trunk": 9, "primary": 9, "secondary": 8, "tertiary": 6, "pedestrian": 3}
+
+
+MIN_SPAN_DEG = 0.005  # a short crawl isn't zoomed in closer than about 500 m across
+
+
+def _projection(line):
+    """(k, pixels per degree, centre x, centre y) so the route fills the map panel,
+    leaving MAP_PAD around it. x is longitude * k, with k = cos(latitude), which is
+    accurate enough at the size of a walk."""
+    import math
+
+    x0, y0, x1, y1 = MAP_BOX
+    w, h = x1 - x0 - 2 * MAP_PAD, y1 - y0 - 2 * MAP_PAD
+    lats = [p[0] for p in line]
+    lons = [p[1] for p in line]
+    k = math.cos(math.radians((min(lats) + max(lats)) / 2))
+    span_x = max((max(lons) - min(lons)) * k, 1e-6)
+    span_y = max(max(lats) - min(lats), 1e-6)
+    scale = min(w / span_x, h / span_y, w / MIN_SPAN_DEG)
+    return k, scale, (min(lons) + max(lons)) / 2 * k, (min(lats) + max(lats)) / 2
+
+
+def preview_bbox(line):
+    """The area (lat/lon box) the preview's map panel shows."""
+    from .models import BBox
+
+    x0, y0, x1, y1 = MAP_BOX
+    k, scale, cx, cy = _projection(line)
+    half_w, half_h = (x1 - x0) / 2 / scale, (y1 - y0) / 2 / scale
+    return BBox(south=cy - half_h, north=cy + half_h, west=(cx - half_w) / k, east=(cx + half_w) / k)
+
+
+def render_preview(crawl: Crawl, roads: list | None = None, route: list | None = None) -> bytes:
+    """1200x630 PNG for chat-app link previews: name, date, stops, and a small map of the
+    route over the surrounding streets (drawn here from cached street data, no tiles)."""
     from PIL import Image, ImageDraw, ImageFont
 
-    W, H = 1200, 630
-    bg, ink, muted, brand, accent = (27, 21, 48), (255, 255, 255), (178, 170, 204), (108, 63, 209), (242, 169, 59)
-    img = Image.new("RGB", (W, H), bg)
+    W, H = PREVIEW_W, PREVIEW_H
+    S = 2  # draw at double size, then scale down: smooth lines without per-shape antialiasing
+    img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
 
-    def font(size: int):
-        for name in ("DejaVuSans-Bold.ttf", "arialbd.ttf", "Arial Bold.ttf"):
+    def font(size: int, bold: bool = True):
+        names = ("DejaVuSans-Bold.ttf", "arialbd.ttf", "Arial Bold.ttf") if bold else ("DejaVuSans.ttf", "arial.ttf", "Arial.ttf")
+        for name in names:
             try:
                 return ImageFont.truetype(name, size)
             except OSError:
@@ -836,64 +929,91 @@ def render_preview(crawl: Crawl) -> bytes:
             text = text[:-1]
         return text + "…"
 
-    f_brand, f_title, f_body, f_small = font(34), font(56), font(30), font(26)
-    d.text((60, 48), "crawlr", font=f_brand, fill=ink)
-    d.text((60, 48), "c", font=f_brand, fill=accent)
-    # Title on up to two lines, broken between words.
-    lines, line = [], ""
+    def box(xy, fill, shadow=8, width=4, radius=14):
+        x0, y0, x1, y1 = xy
+        d.rounded_rectangle((x0 + shadow, y0 + shadow, x1 + shadow, y1 + shadow), radius=radius, fill=INK)
+        d.rounded_rectangle(xy, radius=radius, fill=fill, outline=INK, width=width)
+
+    # ---- map panel (drawn first, at 2x, then pasted in) ----------------------
+    mx0, my0, mx1, my1 = MAP_BOX
+    box(MAP_BOX, MAP_BG)
+    stops = [(s.bar.lat, s.bar.lon) for s in crawl.stops if s.bar]
+    line = [tuple(p) for p in (route or stops)]
+    if stops:
+        k, scale, cx, cy = _projection(line or stops)
+        pw, ph = (mx1 - mx0) * S, (my1 - my0) * S
+        panel = Image.new("RGB", (pw, ph), MAP_BG)
+        pd = ImageDraw.Draw(panel)
+
+        def at(lat, lon):
+            return (pw / 2 + ((lon * k) - cx) * scale * S, ph / 2 - (lat - cy) * scale * S)
+
+        drawn = roads or []
+        for widen, colour in ((2 * S, ROAD_EDGE), (0, ROAD)):  # a soft edge under every street
+            for r in sorted(drawn, key=lambda r: ROAD_WIDTH.get(r.cls, 5)):
+                pts = [at(la, lo) for la, lo in r.coords]
+                if len(pts) > 1:
+                    pd.line(pts, fill=colour, width=ROAD_WIDTH.get(r.cls, 5) * S + widen, joint="curve")
+        if len(line) > 1:
+            pts = [at(la, lo) for la, lo in line]
+            pd.line(pts, fill=INK, width=16 * S, joint="curve")
+            pd.line(pts, fill=PINK, width=9 * S, joint="curve")
+            for x, y in (pts[0], pts[-1]):  # round the line's ends
+                pd.ellipse((x - 8 * S, y - 8 * S, x + 8 * S, y + 8 * S), fill=INK)
+        f_num = font(26 * S)
+        for i, (la, lo) in enumerate(stops):
+            x, y = at(la, lo)
+            r = 24 * S
+            pd.ellipse((x - r, y - r, x + r, y + r), fill=YELLOW, outline=INK, width=4 * S)
+            num = str(i + 1)
+            pd.text((x, y), num, font=f_num, fill=INK, anchor="mm")
+        panel = panel.resize((mx1 - mx0, my1 - my0), Image.LANCZOS)
+        mask = Image.new("L", (mx1 - mx0, my1 - my0), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, mx1 - mx0 - 1, my1 - my0 - 1), radius=14, fill=255)
+        img.paste(panel, (mx0, my0), mask)
+        d.rounded_rectangle(MAP_BOX, radius=14, outline=INK, width=4)
+
+    # ---- text column ---------------------------------------------------------
+    TW = mx0 - 60 - 48  # text width
+    f_brand, f_title, f_body, f_small, f_num = font(34), font(54), font(30, bold=False), font(27), font(24)
+    d.text((60, 44), "crawlr", font=f_brand, fill=INK)
+    lines, cur = [], ""
     for word in (crawl.title or "Bar crawl").split():
-        if line and d.textlength(f"{line} {word}", font=f_title) > 600:
-            lines.append(line)
-            line = word
+        if cur and d.textlength(f"{cur} {word}", font=f_title) > TW:
+            lines.append(cur)
+            cur = word
         else:
-            line = f"{line} {word}".strip()
-    lines.append(line)
+            cur = f"{cur} {word}".strip()
+    lines.append(cur)
     if len(lines) > 2:
         lines = [lines[0], " ".join(lines[1:])]
-    y = 106
+    y = 104
     for text in lines:
-        d.text((60, y), fit(text, f_title, 600), font=f_title, fill=ink)
-        y += 66
+        d.text((60, y), fit(text, f_title, TW), font=f_title, fill=INK)
+        y += 64
     n = len(crawl.stops)
-    sub = f"Starts {crawl.start_time} · {n} bar{'s' if n != 1 else ''}"
-    if crawl.total_walk_min:
-        sub += f" · {round(crawl.total_walk_min)} min walk"
-    d.text((60, y + 12), sub, font=f_small, fill=muted)
-
-    y += 72
-    max_rows = (H - 40 - y) // 56
+    when = _when(crawl)
+    sub = f"{n} bar{'s' if n != 1 else ''}" + (f" · {round(crawl.total_walk_min)} min walk" if crawl.total_walk_min else "")
+    # The date and time on a yellow tag, the way the app marks what matters.
+    tag_w = int(d.textlength(when, font=f_small)) + 32
+    box((60, y + 14, 60 + tag_w, y + 62), YELLOW, shadow=4, width=3, radius=8)
+    d.text((76, y + 38), when, font=f_small, fill=INK, anchor="lm")
+    if d.textlength(sub, font=f_small) <= TW - tag_w - 20:
+        d.text((60 + tag_w + 20, y + 38), sub, font=f_small, fill=MUTED, anchor="lm")
+        y += 92
+    else:  # no room beside the tag: its own line
+        d.text((60, y + 92), fit(sub, f_small, TW), font=f_small, fill=MUTED, anchor="lm")
+        y += 136
+    row_h = 54
+    max_rows = max(1, (H - 36 - y) // row_h)
     shown = crawl.stops[:max_rows] if n <= max_rows else crawl.stops[:max_rows - 1]
     for i, s in enumerate(shown):
-        d.ellipse((60, y, 100, y + 40), fill=brand)
-        num = str(i + 1)
-        d.text((80 - d.textlength(num, font=f_small) / 2, y + 5), num, font=f_small, fill=ink)
-        d.text((118, y + 3), fit(s.bar.name if s.bar else s.bar_id, f_body, 520), font=f_body, fill=ink)
-        y += 56
+        d.ellipse((60, y, 100, y + 40), fill=YELLOW, outline=INK, width=3)
+        d.text((80, y + 20), str(i + 1), font=f_num, fill=INK, anchor="mm")
+        d.text((118, y + 20), fit(s.bar.name if s.bar else s.bar_id, f_body, TW - 58), font=f_body, fill=INK, anchor="lm")
+        y += row_h
     if n > len(shown):
-        d.text((118, y + 4), f"+ {n - len(shown)} more", font=f_small, fill=muted)
-
-    # Route panel: stops placed by their real positions, scaled to fit.
-    px, py, pw, ph = 720, 60, 420, 510
-    d.rounded_rectangle((px, py, px + pw, py + ph), radius=28, fill=(38, 31, 66))
-    pts = [(s.bar.lat, s.bar.lon) for s in crawl.stops if s.bar]
-    if pts:
-        import math
-
-        k = math.cos(math.radians(sum(p[0] for p in pts) / len(pts)))
-        xs = [p[1] * k for p in pts]
-        ys = [p[0] for p in pts]
-        span = max(max(xs) - min(xs), max(ys) - min(ys), 1e-4)
-        pad = 60
-        scale = min((pw - 2 * pad), (ph - 2 * pad)) / span
-        cx = px + pw / 2 - (max(xs) + min(xs)) / 2 * scale
-        cy = py + ph / 2 + (max(ys) + min(ys)) / 2 * scale
-        xy = [(cx + x * scale, cy - y_ * scale) for x, y_ in zip(xs, ys)]
-        if len(xy) > 1:
-            d.line(xy, fill=accent, width=8, joint="curve")
-        for i, (x, y_) in enumerate(xy):
-            d.ellipse((x - 22, y_ - 22, x + 22, y_ + 22), fill=brand, outline=ink, width=4)
-            num = str(i + 1)
-            d.text((x - d.textlength(num, font=f_small) / 2, y_ - 15), num, font=f_small, fill=ink)
+        d.text((118, y + 20), f"+ {n - len(shown)} more", font=f_small, fill=MUTED, anchor="lm")
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")

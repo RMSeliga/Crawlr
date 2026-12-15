@@ -9,11 +9,11 @@ from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, live, overview, payments, planner, roads, search, sharing, transit
+from . import config, live, overview, payments, planner, ratelimit, roads, search, sharing, transit
 from .geo import bbox_area_km2
 from .geocode import GeocodeError, search_address, search_cities
 from .models import Bar, BBox, City, Crawl, Place, Prefs, Road, Route, Stop, Suggestion, SwapOption
@@ -28,6 +28,7 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 app = FastAPI(title="Crawlr", version="0.1.0")
 app.add_middleware(GZipMiddleware, minimum_size=2000)  # map data is large but compresses well
+limiter = ratelimit.RateLimiter(enabled=config.RATE_LIMITS)
 store = Store(config.DB_PATH)
 router = get_router()
 road_cache = roads.RoadCache(config.ROADS_DIR, roads.get_road_source())
@@ -300,9 +301,21 @@ def get_crawl(crawl_id: str, x_edit_token: Optional[str] = Header(None)):
 
 
 # --------------------------------------------------------------------------- sharing
-app.include_router(sharing.build_router(lambda: store, lambda: router))
+app.include_router(sharing.build_router(lambda: store, lambda: router, lambda: road_cache))
 app.include_router(live.build_router(lambda: store))
 app.include_router(payments.build_router(lambda: store))
+
+
+# --------------------------------------------------------------------------- rate limits
+@app.middleware("http")
+async def rate_limit(request, call_next):
+    """Refuse callers who send too many requests (per address, see ratelimit.RULES)."""
+    rule, wait = limiter.check(request.method, request.url.path, ratelimit.client_key(request))
+    if wait:
+        message, secs = ratelimit.retry_message(wait)
+        log.debug("Rate limited %s on %s (%s)", ratelimit.client_key(request), request.url.path, rule.name)
+        return JSONResponse({"detail": message}, status_code=429, headers={"Retry-After": str(secs)})
+    return await call_next(request)
 
 
 # --------------------------------------------------------------------------- frontend
