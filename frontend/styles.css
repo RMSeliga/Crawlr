@@ -67,6 +67,8 @@ h3 { margin: 22px 0 10px; font-size: 1.05rem; font-weight: 700; text-transform: 
   padding: 4px 9px; background: var(--card); border: var(--bw) solid var(--ink);
   border-radius: var(--r-sm); box-shadow: var(--shadow-sm);
 }
+.brand { display: inline-flex; align-items: center; gap: 5px; }
+.brand img { width: auto; height: 1.15em; display: block; }
 .city-form { display: flex; flex: 1; gap: 8px; max-width: 420px; margin-left: auto; }
 .city-form input { flex: 1; min-width: 0; }
 .city-form button { flex: none; }
