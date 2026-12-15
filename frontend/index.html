@@ -26,7 +26,7 @@
     <!-- HOME: plan or join ---------------------------------------------------- -->
     <section class="screen home" id="screen-home" aria-labelledby="home-title">
       <h1 id="home-title">Bar crawls, planned in a minute.</h1>
-      <p class="lede">Pick an area and a vibe. Crawlr finds bars a short walk apart and draws you the route.</p>
+      <p class="lede">Pick an area and a vibe. Get bars a short walk apart, with the route drawn for you.</p>
       <a class="button primary big" href="#plan" id="home-plan">Plan a crawl</a>
 
       <form id="join-form" class="join box" autocomplete="off">
@@ -86,18 +86,12 @@
         <label>Start time <input name="start_time" type="time" value="20:00"></label>
         <fieldset>
           <legend>Vibe (none ticked = anything)</legend>
+          <div class="label-row"><span class="muted">What the kinds mean</span>
+            <button type="button" class="tip" aria-expanded="false" aria-controls="vibe-tip" aria-label="What do the bar kinds mean?">?</button></div>
+          <div id="vibe-tip" class="tip-text" role="note" hidden></div>
           <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
           <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
         </fieldset>
-        <div class="field">
-          <div class="label-row">
-            <label for="variety">Mix it up</label>
-            <button type="button" class="tip" aria-expanded="false" aria-controls="variety-tip" aria-label="What does Mix it up mean?">?</button>
-          </div>
-          <p id="variety-tip" class="tip-text" role="note" hidden>How different the bars on your crawl should be from each other. <b>Keep one vibe</b>: stick to one kind of bar, e.g. all cocktail bars. <b>Mix it up</b>: change kinds as you go, e.g. a pub, then a cocktail bar, then a dive bar. In the middle, Crawlr doesn't mind either way.</p>
-          <input id="variety" name="variety" type="range" min="0" max="1" step="0.25" value="0.5">
-          <span class="range-ends"><span>Keep one vibe</span><span>Mix it up</span></span>
-        </div>
 
         <details class="more" id="end-details">
           <summary>Plan end destination</summary>
