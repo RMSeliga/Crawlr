@@ -121,6 +121,33 @@ reach the link once Crawlr runs on a public address; set
 `CRAWLR_PUBLIC_BASE_URL` (e.g. `https://crawlr.example.com`) there so links and
 previews use it.
 
+## Hosting (Railway)
+
+`railway.json` tells Railway how to build and start Crawlr. Railway installs
+`requirements.txt` on Python 3.14 (`.python-version`), starts uvicorn on `$PORT`
+and waits for `GET /api/health` before switching traffic.
+
+Run one instance only (SQLite lives on one disk). In the Railway service:
+
+1. Region: US East (Virginia).
+2. Add a volume mounted at `/data`.
+3. Variables: `CRAWLR_DATA_DIR=/data`,
+   `CRAWLR_PUBLIC_BASE_URL=https://<your domain>` (the `*.up.railway.app` address
+   until the custom domain is set up) and `CRAWLR_TRUST_X_REAL_IP=1`.
+
+Every merge to `master` redeploys. With a volume attached, a deploy has a few
+seconds of downtime.
+
+Client IPs: uvicorn runs with `--no-proxy-headers`, so it never takes the client
+address from `X-Forwarded-For` (Railway publishes no fixed proxy IP range to trust,
+and a trust-everything setting lets anyone spoof their IP). Railway's public edge
+overwrites `X-Real-IP` with the real client address on every request, so
+`CRAWLR_TRUST_X_REAL_IP=1` makes the rate limits read that header. Leave it unset
+anywhere else (the laptop, tests), where the header could be forged. This holds only while the app
+is reached through Railway's public domains: don't add a TCP proxy or other services
+that call it over the private network. Because uvicorn no longer sees the https
+scheme, `CRAWLR_PUBLIC_BASE_URL` must be set so share links use https.
+
 ## Known gaps (v1)
 
 * Friends can open shared links only while `run-crawlr-public.bat` is running,

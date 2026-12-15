@@ -148,3 +148,10 @@ def test_provider_failure_is_502_but_keeps_old_copy(client, monkeypatch):
     monkeypatch.setattr(app_module, "get_provider", lambda name: FakeProvider(error="source down"))
     r = client.post("/api/cities/load", json={"query": "Testville", "refresh": True})
     assert r.status_code == 200 and r.json()["bar_count"] == len(BARS)
+
+
+# ------------------------------------------------------------------ hosting
+def test_health_check_answers_ok(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}

@@ -70,6 +70,11 @@ class Store:
         finally:
             con.close()
 
+    def ping(self) -> None:
+        """Raise if the database cannot be opened and read."""
+        with self._conn() as con:
+            con.execute("SELECT 1").fetchone()
+
     # ---- cities ---------------------------------------------------------
     def get_city(self, city_id: str) -> City | None:
         with self._conn() as con:

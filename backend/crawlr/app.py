@@ -52,6 +52,14 @@ def _is_stale(city: City) -> bool:
     return datetime.now(timezone.utc) - fetched > timedelta(days=config.CITY_REFRESH_DAYS)
 
 
+# --------------------------------------------------------------------------- health
+@app.get("/api/health", include_in_schema=False)
+def health():
+    """For the host's health check: answers once the app is up and the database opens."""
+    store.ping()
+    return {"ok": True}
+
+
 # --------------------------------------------------------------------------- config
 @app.get("/api/config")
 def public_config():
