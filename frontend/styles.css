@@ -302,7 +302,10 @@ a.button.big.build-entry { background: var(--card); flex-direction: column; gap:
 .suggestion .sug-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .suggestion .sug-head h4 { margin: 0; }
 .suggestion .sug-where { margin: 2px 0 0; font-weight: 700; font-size: 0.95rem; }
-.sug-map { position: relative; height: 190px; margin: 10px 0; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
+.sug-map-wrap { position: relative; margin: 10px 0; }
+.sug-map-wrap .nearby-filter { right: 8px; bottom: 8px; }
+.sug-map-wrap .nearby-filter > button { min-height: 34px; }
+.sug-map { position: relative; height: 220px; margin: 0; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
 .suggestion .sug-tip { margin: -4px 0 8px; }
 .suggestion .sug-added { margin: 6px 0 0; padding: 6px 10px; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--tint-pink); font-size: 0.85rem; font-weight: 600; }
 .suggestion button.use { width: 100%; margin-top: 6px; }
@@ -409,6 +412,12 @@ a.button.big.build-entry { background: var(--card); flex-direction: column; gap:
 .cm-note:not(:empty) { position: absolute; left: 10px; right: 60px; top: 10px; z-index: 2; font-size: 0.78rem; background: var(--tint-yellow); border: var(--bw) solid var(--ink); border-radius: 4px; padding: 2px 8px; }
 .cm-static .cm-svg { cursor: default; }
 .cm-static { touch-action: auto; } /* a preview never traps page scrolling */
+/* one finger scrolls the page, two fingers move the map (crawlmap.js handles them) */
+.cm-coop { touch-action: pan-x pan-y; }
+.cm-coop .cm-svg { cursor: grab; }
+.cm-coop .cm-controls { display: flex; top: 8px; right: 8px; box-shadow: none; }
+.cm-coop .cm-controls button { width: 34px; height: 34px; font-size: 1rem; }
+.cm-coop .cm-controls button + button { border-top: 0; border-left: var(--bw) solid var(--ink); }
 .cm-static::after { box-shadow: inset 0 0 24px 8px #efe3cb; }
 .cm-bar-dots { fill: none; stroke: var(--ink); stroke-opacity: 0.45; stroke-width: 5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .cm-area { fill: var(--accent); fill-opacity: 0.28; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
@@ -456,7 +465,7 @@ body.dragging-number, body.dragging-number * { cursor: ew-resize !important; use
 .cm-nearby { cursor: pointer; }
 .cm-nearby circle { fill: var(--k, #fff); stroke: var(--ink); stroke-width: 2; transition: r 120ms ease; }
 .cm-edge-dragging .cm-nearby circle { stroke-width: 3; }
-.cm-nearby.cm-target circle { r: 12; fill: var(--pink); stroke: var(--ink); stroke-width: 3; animation: cm-target 0.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+.cm-nearby.cm-target circle { r: 12; stroke: var(--ink); stroke-width: 3; animation: cm-target 0.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
 @keyframes cm-target { 50% { transform: scale(1.25); } }
 .map-menu {
   position: fixed; z-index: 50; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom));
@@ -523,3 +532,7 @@ fieldset:has(.split-wrap) { min-width: 0; } /* fieldsets otherwise grow to fit t
 .nearby-panel .chip .count { font-size: 0.78rem; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .nearby-panel .chip:not(.on) { color: var(--muted); }
 .nearby-panel .chip:not(.on) .dot { opacity: 0.45; }
+/* bar info card (tap a nearby dot) */
+.map-menu .map-menu-head .dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 1.5px solid var(--ink); border-radius: 50%; vertical-align: -1px; }
+.bar-info { display: grid; gap: 6px; padding: 10px 12px; border-bottom: var(--bw) solid var(--ink); font-size: 0.92rem; overflow-wrap: anywhere; }
+.bar-info a { color: var(--ink); font-weight: 700; }

@@ -17,6 +17,7 @@ class Bar(BaseModel):
     address: Optional[str] = None
     website: Optional[str] = None
     opening_hours: Optional[str] = None
+    phone: Optional[str] = None
     source: str = ""
     confidence: Optional[float] = None
 

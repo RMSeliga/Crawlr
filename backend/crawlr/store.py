@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS bars (
     address TEXT,
     website TEXT,
     opening_hours TEXT,
+    phone TEXT,
     source TEXT,
     confidence REAL,
     PRIMARY KEY (city_id, id)
@@ -45,7 +46,7 @@ CREATE TABLE IF NOT EXISTS crawls (
 );
 """
 
-BAR_COLUMNS = ("id", "name", "lat", "lon", "kind", "address", "website", "opening_hours", "source", "confidence")
+BAR_COLUMNS = ("id", "name", "lat", "lon", "kind", "address", "website", "opening_hours", "phone", "source", "confidence")
 
 
 def now_iso() -> str:
@@ -58,6 +59,10 @@ class Store:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as con:
             con.executescript(SCHEMA)
+            # Databases made before a column existed get it added (empty until the city reloads).
+            have = {r["name"] for r in con.execute("PRAGMA table_info(bars)")}
+            if "phone" not in have:
+                con.execute("ALTER TABLE bars ADD COLUMN phone TEXT")
 
     @contextmanager
     def _conn(self):

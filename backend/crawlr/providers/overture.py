@@ -99,7 +99,8 @@ class OvertureProvider:
                    (bbox.ymin + bbox.ymax) / 2 AS lat,
                    (bbox.xmin + bbox.xmax) / 2 AS lon,
                    addresses[1].freeform AS address,
-                   websites[1] AS website
+                   websites[1] AS website,
+                   phones[1] AS phone
             FROM read_parquet('{src}', hive_partitioning = 1)
             WHERE bbox.xmin BETWEEN ? AND ?
               AND bbox.ymin BETWEEN ? AND ?
@@ -119,7 +120,7 @@ class OvertureProvider:
             raise BarProviderError(f"Overture query failed: {exc}") from exc
 
         bars = []
-        for oid, name, basic_category, category, confidence, lat, lon, address, website in rows:
+        for oid, name, basic_category, category, confidence, lat, lon, address, website, phone in rows:
             kind = KIND_MAP.get(category or "", KIND_MAP.get(basic_category or "", "bar"))
             bars.append(
                 Bar(
@@ -130,6 +131,7 @@ class OvertureProvider:
                     kind=kind,
                     address=address,
                     website=website,
+                    phone=phone,
                     source=f"overture:{release}",
                     confidence=confidence,
                 )

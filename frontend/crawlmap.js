@@ -51,7 +51,7 @@ const CrawlMap = (() => {
   }
 
   function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true,
-    onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null } = {}) {
+    cooperative = false, onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
     const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
@@ -69,8 +69,12 @@ const CrawlMap = (() => {
     const controls = document.createElement("div");
     controls.className = "cm-controls";
     controls.innerHTML = `<button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="fit" aria-label="Show the whole crawl">⤢</button>`;
-    if (interactive) container.appendChild(controls);
-    else container.classList.add("cm-static");
+    // cooperative (with interactive: false): a map inside a scrolling page, like the plan
+    // previews. One finger scrolls the page; two fingers pan and zoom; a mouse drags to pan
+    // and pinches (ctrl + wheel) to zoom; the buttons zoom too.
+    if (interactive || cooperative) container.appendChild(controls);
+    if (!interactive) container.classList.add("cm-static");
+    if (cooperative) container.classList.add("cm-coop");
     const note = document.createElement("div");
     note.className = "cm-note";
     container.appendChild(note);
@@ -444,10 +448,11 @@ const CrawlMap = (() => {
     }
 
     // ---- pan & zoom ------------------------------------------------------------
-    // A static preview (interactive: false) never pans or zooms, so the page scrolls over it,
-    // but its walks still take a click, a tap or a mouse drag when it can add bars.
+    // A static preview (interactive: false) never pans or zooms with one finger, so the page
+    // scrolls over it, but its walks still take a click, a tap or a mouse drag.
     const pointers = new Map();
-    if (interactive || onEdgeDrop || onEdgeMenu) {
+    const pans = (ev) => interactive || (cooperative && ev.pointerType === "mouse");
+    if (interactive || cooperative || onEdgeDrop || onEdgeMenu) {
     let pinch = null, drag = null, lastTap = 0;
     svg.addEventListener("contextmenu", (ev) => {
       const hit = ev.target.closest("[data-leg]");
@@ -474,7 +479,7 @@ const CrawlMap = (() => {
           rubber({ clientX: edge.x, clientY: edge.y });
         }, 450);
       }
-      if (!interactive) return;
+      if (!pans(ev)) return;
       svg.setPointerCapture(ev.pointerId);
       if (mode && view) {
         if (!sketch && !pointers.size) startSketch(ev);
@@ -506,7 +511,7 @@ const CrawlMap = (() => {
           return;
         }
       }
-      if (!interactive) return;
+      if (!pans(ev)) return;
       if (!pointers.has(ev.pointerId) || !view) return;
       if (sketch) { moveSketch(ev); return; }
       pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
@@ -524,11 +529,39 @@ const CrawlMap = (() => {
     const up = (ev) => { if (edge && ev.pointerId === edge.id) endEdge(ev, ev.type === "pointercancel"); if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
-    if (interactive) svg.addEventListener("wheel", (ev) => {
+    if (interactive || cooperative) svg.addEventListener("wheel", (ev) => {
+      if (!interactive && !ev.ctrlKey) return; // a plain wheel scrolls the page; a trackpad pinch zooms
       ev.preventDefault();
       const r = svg.getBoundingClientRect();
       zoomAt(ev.deltaY < 0 ? 1.25 : 0.8, (ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height);
     }, { passive: false });
+    if (cooperative && !interactive) {
+      // Two fingers: pan and pinch. Touch events, because only they can stop the page from
+      // scrolling once a gesture has started (pointer events can't with touch-action allowing pans).
+      let two = null;
+      const mid = (t) => { const r = svg.getBoundingClientRect(); return [((t[0].clientX + t[1].clientX) / 2 - r.left) / r.width, ((t[0].clientY + t[1].clientY) / 2 - r.top) / r.height]; };
+      const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+      svg.addEventListener("touchstart", (ev) => {
+        if (ev.touches.length !== 2 || !view) { two = null; return; }
+        ev.preventDefault();
+        if (edge) endEdge(ev, true);
+        two = { d: dist(ev.touches), m: mid(ev.touches), view: [...view] };
+      }, { passive: false });
+      svg.addEventListener("touchmove", (ev) => {
+        if (!two || ev.touches.length !== 2) return;
+        ev.preventDefault();
+        const [v0, m0] = [two.view, two.m], m1 = mid(ev.touches);
+        const f = dist(ev.touches) / Math.max(1, two.d);
+        const maxW = Math.max((fitBox ? Math.max(fitBox[2], fitBox[3]) : v0[2]) * 4, data.maxView || 0);
+        const w = Math.min(Math.max(v0[2] / f, 60), maxW), h = v0[3] * (w / v0[2]);
+        // The map point under the fingers' first midpoint stays under their midpoint now.
+        const px = v0[0] + m0[0] * v0[2], py = v0[1] + m0[1] * v0[3];
+        setView([px - m1[0] * w, py - m1[1] * h, w, h]);
+      }, { passive: false });
+      const end = (ev) => { if (ev.touches.length < 2) two = null; };
+      svg.addEventListener("touchend", end);
+      svg.addEventListener("touchcancel", end);
+    }
     controls.addEventListener("click", (ev) => {
       const z = ev.target.closest("button")?.dataset.z;
       if (z === "in") zoomAt(1.5); else if (z === "out") zoomAt(1 / 1.5); else if (z === "fit") fit();

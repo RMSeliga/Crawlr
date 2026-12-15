@@ -196,7 +196,7 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
     if (el && !$("#tab-route").hidden) { el.scrollIntoView({ behavior: "smooth", block: "center" }); flash(el); }
     focusStop(i);
   },
-  onNearby: (i) => nearbyMenu(crawlBars(), state.nearby[i], insertStop),
+  onNearby: (i) => barInfo(crawlBars(), state.nearby[i], insertStop),
   onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
   onEdgeMenu: (leg) => edgeMenu(crawlBars(), state.nearby, leg, insertStop, nearbyBars().length > 0),
   onExtra: (i) => {
@@ -204,6 +204,7 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
     if (li) { li.scrollIntoView({ behavior: "smooth", block: "center" }); flash(li); }
   },
 });
+const crawlFilter = makeNearbyFilter($("#nearby-filter"));
 
 function flash(el) {
   el.classList.remove("flash");
@@ -277,61 +278,72 @@ const kindKey = (k) => Object.keys(KINDS).find((x) => KINDS[x] === KINDS[k]) || 
 
 /** The nearby bars whose kind is ticked in the map filter. Also redraws the filter. */
 function shownNearby() {
-  const all = nearbyBars();
-  renderNearbyFilter(all);
-  return all.filter((b) => !state.nearbyHidden.has(kindKey(b.kind)));
+  return crawlFilter.apply(nearbyBars());
 }
 
-/** The "Nearby bars" button and its kind chips, over the crawl map. Only kinds that have
-    a bar nearby get a chip; the planner's own vibe choice is untouched. */
-function renderNearbyFilter(all) {
-  const counts = new Map();
-  for (const b of all) { const k = kindKey(b.kind); counts.set(k, (counts.get(k) || 0) + 1); }
-  const kinds = [...Object.keys(KINDS).filter((k) => counts.has(k)), ...[...counts.keys()].filter((k) => !KINDS[k])];
-  const box = $("#nearby-filter");
-  box.hidden = !kinds.length;
-  if (!kinds.length) { toggleNearbyPanel(false); return; }
-  const off = kinds.filter((k) => state.nearbyHidden.has(k)).length;
-  const btn = $("#nearby-filter-btn");
-  btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} kinds` : "Nearby bars";
-  btn.classList.toggle("filtered", off > 0);
-  const chips = $("#nearby-chips");
-  chips.innerHTML = "";
-  for (const k of kinds) {
-    const on = !state.nearbyHidden.has(k);
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip" + (on ? " on" : "");
-    chip.setAttribute("aria-pressed", on);
-    chip.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}<span class="count">${counts.get(k)}</span>`;
-    chip.onclick = () => setNearbyHidden(k, on);
-    chips.appendChild(chip);
-  }
+/** A "Nearby bars" button and its kind chips, over a map (the crawl map and each plan
+    preview have one). Only kinds that have a bar nearby get a chip; which kinds are hidden
+    is shared by every map, and the planner's own vibe choice is untouched. */
+function makeNearbyFilter(box) {
+  box.classList.add("nearby-filter");
+  box.hidden = true;
+  box.innerHTML = `<button type="button" class="ghost small nearby-btn" aria-expanded="false">Nearby bars</button>
+    <div class="nearby-panel" role="group" aria-label="Kinds of nearby bars to show" hidden>
+      <div class="nearby-panel-head"><b>Show nearby</b>
+        <span class="nearby-panel-actions"><button type="button" class="ghost small" data-all="on">All</button><button type="button" class="ghost small" data-all="off">None</button></span></div>
+      <div class="chips"></div>
+    </div>`;
+  const btn = box.querySelector(".nearby-btn"), panel = box.querySelector(".nearby-panel"), chips = box.querySelector(".chips");
+  let kinds = [];
+  btn.onclick = () => toggleNearbyPanel(box, panel.hidden);
+  panel.addEventListener("click", (e) => {
+    const all = e.target.closest("[data-all]")?.dataset.all;
+    if (all) setKindsHidden(kinds, all === "off");
+  });
+  return {
+    /** Redraws the chips for these bars and returns the ones to show. */
+    apply(all) {
+      const counts = new Map();
+      for (const b of all) { const k = kindKey(b.kind); counts.set(k, (counts.get(k) || 0) + 1); }
+      kinds = [...Object.keys(KINDS).filter((k) => counts.has(k)), ...[...counts.keys()].filter((k) => !KINDS[k])];
+      box.hidden = !kinds.length;
+      if (!kinds.length) toggleNearbyPanel(box, false);
+      const off = kinds.filter((k) => state.nearbyHidden.has(k)).length;
+      btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} kinds` : "Nearby bars";
+      btn.classList.toggle("filtered", off > 0);
+      chips.innerHTML = "";
+      for (const k of kinds) {
+        const on = !state.nearbyHidden.has(k);
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip" + (on ? " on" : "");
+        chip.setAttribute("aria-pressed", on);
+        chip.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}<span class="count">${counts.get(k)}</span>`;
+        chip.onclick = () => setKindsHidden([k], on);
+        chips.appendChild(chip);
+      }
+      return all.filter((b) => !state.nearbyHidden.has(kindKey(b.kind)));
+    },
+  };
 }
 
-function setNearbyHidden(kind, hide) {
-  if (hide) state.nearbyHidden.add(kind); else state.nearbyHidden.delete(kind);
+function setKindsHidden(kinds, hide) {
+  for (const k of kinds) if (hide) state.nearbyHidden.add(k); else state.nearbyHidden.delete(k);
   try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...state.nearbyHidden])); } catch { /* private mode */ }
   closeMapMenu();
   drawCrawl();
+  previews.forEach((_, i) => drawSuggestion(i));
 }
 
-function toggleNearbyPanel(open = $("#nearby-filter-panel").hidden) {
-  $("#nearby-filter-panel").hidden = !open;
-  $("#nearby-filter-btn").setAttribute("aria-expanded", open);
+function toggleNearbyPanel(box, open) {
+  box.querySelector(".nearby-panel").hidden = !open;
+  box.querySelector(".nearby-btn").setAttribute("aria-expanded", open);
 }
+const closeNearbyPanels = (except) => document.querySelectorAll(".nearby-filter").forEach((box) => { if (!box.contains(except)) toggleNearbyPanel(box, false); });
 
 try { JSON.parse(localStorage.getItem(LS_NEARBY_HIDE) || "[]").forEach((k) => state.nearbyHidden.add(k)); } catch { /* ignore */ }
-$("#nearby-filter-btn").onclick = () => toggleNearbyPanel();
-$("#nearby-filter-panel").addEventListener("click", (e) => {
-  const all = e.target.closest("[data-all]")?.dataset.all;
-  if (!all) return;
-  const kinds = [...new Set(nearbyBars().map((b) => kindKey(b.kind)))];
-  kinds.forEach((k) => (all === "on" ? state.nearbyHidden.delete(k) : state.nearbyHidden.add(k)));
-  setNearbyHidden(null, false);
-});
-document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#nearby-filter")) toggleNearbyPanel(false); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleNearbyPanel(false); });
+document.addEventListener("pointerdown", (e) => closeNearbyPanels(e.target));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeNearbyPanels(null); });
 
 /** Bars within radius metres of any of stopBars (and not one of them), closest first. */
 function barsNear(stopBars, radius = 600, max = 120) {
@@ -362,14 +374,25 @@ function insertStop(bar, pos) {
 
 const fmtExtra = (m) => (m < 40 ? "on the way" : `+${Math.max(1, Math.round((m * 1.3) / 80))} min walking`);
 
-/** "Add this bar?" with the three positions that add the least walking. */
-function nearbyMenu(stopBars, bar, add) {
+/** What we know about a nearby bar, with one button that adds it where it costs the least walking. */
+function barInfo(stopBars, bar, add) {
   if (!bar) return;
   const n = stopBars.length, name = (i) => stopBars[i]?.name;
-  const options = Array.from({ length: n + 1 }, (_, pos) => ({ pos, extra: detour(stopBars, bar, pos) })).sort((a, b) => a.extra - b.extra);
-  const label = (pos) => (pos === 0 ? `First, before ${name(0)}` : pos === n ? `Last, after ${name(n - 1)}` : `Between ${name(pos - 1)} and ${name(pos)}`);
-  showMapMenu(`Add ${bar.name}?`, `${kindLabel(bar.kind)}${bar.address ? " · " + bar.address : ""}`,
-    options.slice(0, 3).map((o) => ({ label: label(o.pos), sub: fmtExtra(o.extra), onClick: () => add(bar, o.pos) })));
+  const best = Array.from({ length: n + 1 }, (_, pos) => ({ pos, extra: detour(stopBars, bar, pos) })).sort((a, b) => a.extra - b.extra)[0];
+  const where = best.pos === 0 ? `First, before ${name(0)}` : best.pos === n ? `Last, after ${name(n - 1)}` : `Between ${name(best.pos - 1)} and ${name(best.pos)}`;
+  const web = /^https?:\/\//i.test(bar.website || "") ? bar.website : null;
+  const tel = (bar.phone || "").replace(/[^\d+]/g, "");
+  const google = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([bar.name, bar.address || state.city?.name].filter(Boolean).join(", "))}`;
+  const rows = [
+    bar.address && `<div>📍 ${esc(bar.address)}</div>`,
+    bar.opening_hours && `<div>🕑 ${esc(bar.opening_hours)}</div>`,
+    tel && `<div>📞 <a href="tel:${esc(tel)}">${esc(bar.phone)}</a></div>`,
+    web && `<div>🔗 <a href="${esc(web)}" target="_blank" rel="noopener">${esc(web.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, ""))}</a></div>`,
+    `<div><a href="${esc(google)}" target="_blank" rel="noopener">Open in Google Maps ↗</a></div>`,
+  ].filter(Boolean).join("");
+  showMapMenu(bar.name, kindLabel(bar.kind),
+    [{ label: `Add as stop ${best.pos + 1}`, sub: `${where} · ${fmtExtra(best.extra)}`, onClick: () => add(bar, best.pos) }],
+    { body: `<div class="bar-info">${rows}</div>`, dot: kindColor(bar.kind) });
 }
 
 /** The nearby bars that add the least walking to one walk between two stops. */
@@ -379,13 +402,14 @@ function edgeMenu(stopBars, nearby, leg, add, filtered = false) {
     options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => add(o.b, leg + 1) })));
 }
 
-function showMapMenu(title, sub, items) {
+function showMapMenu(title, sub, items, { body = "", dot = null } = {}) {
   closeMapMenu();
   const menu = document.createElement("div");
   menu.id = "map-menu";
   menu.className = "map-menu";
   menu.setAttribute("role", "dialog");
-  menu.innerHTML = `<div class="map-menu-head"><div><b>${esc(title)}</b><div class="muted small">${esc(sub)}</div></div><button type="button" class="ghost small" aria-label="Close">✕</button></div><ul></ul>`;
+  const kindDot = dot ? `<span class="dot" style="background:${esc(dot)}"></span>` : "";
+  menu.innerHTML = `<div class="map-menu-head"><div><b>${esc(title)}</b><div class="muted small">${kindDot}${esc(sub)}</div></div><button type="button" class="ghost small" aria-label="Close">✕</button></div>${body}<ul></ul>`;
   const ul = menu.querySelector("ul");
   for (const it of items) {
     const li = document.createElement("li");
@@ -1056,22 +1080,23 @@ function renderSuggestions() {
     card.innerHTML = `
       <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted sug-sum"></span></div>
       ${sug.where ? `<p class="sug-where">${esc(sug.where)}</p>` : ""}
-      <div class="sug-map"></div>
-      <p class="muted small sug-tip" hidden>Tap a dot, or a walk between two stops, to add that bar here.</p>
+      <div class="sug-map-wrap"><div class="sug-map"></div><div class="sug-filter"></div></div>
+      <p class="muted small sug-tip" hidden>Tap a dot to see the bar, or a walk to add one. Two fingers move the map.</p>
       <div class="sug-body"></div>
       <button type="button" class="primary use">Use this crawl</button>`;
     card.querySelector(".use").onclick = () => useSuggestion(i);
     out.appendChild(card);
     // The preview is a small map in a scrolling list, so it doesn't pan or zoom, but its
     // white dots and walks add bars to this option just like on the crawl map.
-    const p = { card, map: null, nearby: [] };
+    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter")) };
     const stopBars = () => state.suggestions[i].stops.map((s) => s.bar);
     const add = (bar, pos) => addToSuggestion(i, bar, pos);
     p.map = CrawlMap.create(card.querySelector(".sug-map"), {
       interactive: false,
+      cooperative: true,
       label: `Map of option ${i + 1}`,
       onStop: (n) => { const li = card.querySelectorAll(".sug-body ol > li")[n]; if (li) flash(li); },
-      onNearby: (n) => nearbyMenu(stopBars(), p.nearby[n], add),
+      onNearby: (n) => barInfo(stopBars(), p.nearby[n], add),
       onEdgeDrop: (leg, n) => add(p.nearby[n], leg + 1),
       onEdgeMenu: (leg) => edgeMenu(stopBars(), p.nearby, leg, add),
     });
@@ -1094,16 +1119,17 @@ function drawSuggestion(i, { refit = false } = {}) {
     ? `<p class="sug-added">You added ${esc(sug.added.join(", "))}. Times and walks are estimates until you use this crawl.</p>`
     : `<ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`}`;
   const stops = sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: s.bar.name }));
-  p.nearby = barsNear(sug.stops.map((s) => s.bar), PREVIEW_NEARBY_M, 40);
-  p.card.querySelector(".sug-tip").hidden = !p.nearby.length;
-  // Every kind shows here: the kind filter belongs to the crawl map and isn't on the previews.
-  p.map.update({ stops, route: stops.map((s) => [s.lat, s.lon]), estimated: true, preview: true,
+  const all = barsNear(sug.stops.map((s) => s.bar), PREVIEW_NEARBY_M, 60);
+  p.nearby = p.filter.apply(all);
+  p.card.querySelector(".sug-tip").hidden = !all.length;
+  // Straight lines here are expected, so they're drawn solid rather than dashed like an unrouted crawl.
+  p.map.update({ stops, route: stops.map((s) => [s.lat, s.lon]), estimated: false, preview: true,
     nearby: p.nearby.map((b) => ({ ...b, color: kindColor(b.kind) })),
     end: sug.end_leg ? { lat: sug.end_leg.lat, lon: sug.end_leg.lon, name: sug.end_leg.name } : null }, { refit });
 }
 
-// Previews show fewer nearby bars than the crawl map: they are small and can't zoom.
-const PREVIEW_NEARBY_M = 300;
+// Previews show nearby bars a little closer in than the crawl map: they are small.
+const PREVIEW_NEARBY_M = 400;
 
 /** Add a bar to one option before it is picked, with rough times (the crawl map routes it properly). */
 function addToSuggestion(i, bar, pos) {
