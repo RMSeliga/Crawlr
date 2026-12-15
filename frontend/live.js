@@ -1,5 +1,6 @@
 /* Live crawl view: drinks, rounds and host controls once the organiser starts the crawl.
-   Loaded after shared.js and uses its helpers (api, $, esc, setStatus, slug, map, view). */
+   Loaded after shared.js and uses its helpers (api, $, esc, setStatus, slug, view) and its map
+   (crawlMap, mapState, drawMap, focusPoint). */
 "use strict";
 
 const KIND_LABELS = {
@@ -67,7 +68,8 @@ function renderLive() {
     $("#live-where").hidden = true;
     $("#live-bonuses").hidden = true;
     stopSharing(false);
-    peopleLayer.clearLayers();
+    setLiveMap(null, []);
+    $("#live-directions").hidden = true;
     return;
   }
   const isLive = status === "live";
@@ -88,7 +90,10 @@ function renderLive() {
     $("#prev-stop").onclick = () => liveAction("/stop", "POST", { index: i - 1 });
     $("#next-stop").onclick = () => liveAction("/stop", "POST", { index: i + 1 });
   }
-  if (now?.bar && !renderLive.centred) { renderLive.centred = true; map.setView([now.bar.lat, now.bar.lon], 16); }
+  if (now?.bar && !renderLive.centred) { renderLive.centred = true; focusPoint(now.bar, 300); }
+  mapState.current = isLive ? i : null;
+  drawLiveMap();
+  renderLiveDirections();
 
   // ---- My drinks
   const me = live.me;
@@ -395,7 +400,6 @@ $("#expense-form").addEventListener("submit", async (ev) => {
 // Opt-in. The browser's location is read only while this page is open; we send at most one
 // update every 30 s, and only after moving about 25 m, plus a heartbeat every 2 min.
 const SEND_EVERY_MS = 30000, HEARTBEAT_MS = 120000, MIN_MOVE_M = 25, STALE_MS = 10 * 60000;
-const peopleLayer = L.layerGroup().addTo(map);
 const locKey = `crawlr.location.${slug}`;
 let watchId = null;
 let lastSent = null; // {lat, lon, t}
@@ -449,7 +453,7 @@ async function stopSharing(tellServer = true) {
 
 function renderWhere(isLive) {
   $("#live-where").hidden = !isLive;
-  if (!isLive) { stopSharing(false); peopleLayer.clearLayers(); return; }
+  if (!isLive) { stopSharing(false); setLiveMap(mapState.current, []); return; }
   const canShare = !!live.me;
   $("#share-location").disabled = !canShare;
   // Keep sharing across reloads while it's on in this browser.
@@ -465,14 +469,65 @@ function renderWhere(isLive) {
     : '<li class="muted small">Nobody is sharing right now.</li>';
   $("#where-list").querySelectorAll(".find").forEach((b) => {
     const l = list.find((x) => String(x.id) === b.dataset.id);
-    b.onclick = () => map.setView([l.lat, l.lon], 17);
+    b.onclick = () => focusPoint(l, 200);
   });
-  peopleLayer.clearLayers();
-  for (const l of list) {
-    const stale = Date.now() - new Date(l.at).getTime() > STALE_MS;
-    const icon = L.divIcon({ className: "", html: `<div class="person-marker ${l.me ? "me" : ""} ${stale ? "stale" : ""}">${esc((l.name || "?")[0].toUpperCase())}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
-    L.marker([l.lat, l.lon], { icon, zIndexOffset: 2000 }).bindPopup(`<b>${esc(l.name)}</b><br><span class="small">${ago(l.at)}</span>`).addTo(peopleLayer);
-  }
+  setLiveMap(mapState.current, list.map((l) => ({
+    lat: l.lat, lon: l.lon, name: l.name, me: l.me,
+    stale: Date.now() - new Date(l.at).getTime() > STALE_MS,
+    title: `${l.name}${l.me ? " (you)" : ""} · ${ago(l.at)}`,
+  })));
+}
+
+/** Put the group's current stop and the people sharing their location on the map. */
+function setLiveMap(current, people) {
+  mapState.current = current;
+  mapState.people = people;
+  drawLiveMap();
+}
+let liveMapDrawn = "";
+/** Redraw the map only when the live part of it changed (the page polls every 20 s). */
+function drawLiveMap() {
+  const sig = JSON.stringify([mapState.current, mapState.people]);
+  if (sig === liveMapDrawn) return;
+  liveMapDrawn = sig;
+  drawMap();
+}
+
+// ------------------------------------------------------------------ directions on the night
+/** Steps from the stop the group is at to the next one, plus the whole route folded away. */
+function renderLiveDirections() {
+  const box = $("#live-directions");
+  const stops = view?.crawl.stops || [];
+  const i = live?.current_stop ?? -1;
+  const next = stops[i + 1];
+  const show = !!(live && live.status === "live" && document.body.classList.contains("live-inside") && next);
+  box.hidden = !show;
+  if (!show) return;
+  const legs = mapState.route?.legs || [];
+  const leg = legs[i];
+  $("#live-dir-title").textContent = `Walk to ${next.bar?.name || "the next bar"}${leg ? ` · ${Math.max(1, Math.round(leg.walk_min))} min` : ""}`;
+  $("#live-dir-steps").innerHTML = leg?.steps?.length
+    ? stepsHtml(leg, i, next.bar?.name || "", mapState.activeStep)
+    : '<li class="step muted">Finding the walking route…</li>';
+  // The page redraws this every poll: keep the walks someone opened open (until the group moves on).
+  const all = $("#live-dir-route");
+  const wasOpen = all.dataset.at === String(i)
+    ? new Map([...all.querySelectorAll("details[data-leg]")].map((d) => [Number(d.dataset.leg), d.open])) : new Map();
+  all.dataset.at = i;
+  const parts = [];
+  stops.forEach((s, n) => {
+    if (n > 0) {
+      const l = legs[n - 1];
+      const mins = Math.max(1, Math.round(l ? l.walk_min : s.walk_min_from_prev || 0));
+      const open = wasOpen.has(n - 1) ? wasOpen.get(n - 1) : n - 1 === i;
+      parts.push(`<li class="dir-leg"><details data-leg="${n - 1}" ${open ? "open" : ""}><summary>Walk ${mins} min${l ? ` · ${fmtDist(l.distance_m)}` : ""}</summary>`
+        + `<ol class="steps">${l ? stepsHtml(l, n - 1, s.bar?.name || "", mapState.activeStep) : ""}</ol></details></li>`);
+    }
+    parts.push(`<li class="dir-stop${n === i ? " here" : ""}" data-live-stop="${n}" tabindex="0"><span class="num">${n + 1}</span>`
+      + `<span class="info"><b>${esc(s.bar?.name || s.bar_id)}</b><span class="meta">${esc(s.arrive_at || "")}${s.leave_at ? "–" + esc(s.leave_at) : ""}${s.bar?.address ? " · " + esc(s.bar.address) : ""}</span></span></li>`);
+  });
+  all.innerHTML = parts.join("");
+  all.querySelectorAll("[data-live-stop]").forEach((el) => (el.onclick = () => focusPoint(stops[Number(el.dataset.liveStop)].bar)));
 }
 
 $("#share-location").addEventListener("change", (e) => {

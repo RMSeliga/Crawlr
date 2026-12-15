@@ -1,4 +1,5 @@
-/* Shared crawl page: view the route, RSVP, vote and suggest bars. Plain JS + Leaflet. */
+/* Shared crawl page: view the route, RSVP, vote and suggest bars. Plain JS; the map is
+   crawlmap.js (the same SVG map as the organiser's page) and the walking steps come from directions.js. */
 "use strict";
 
 const slug = decodeURIComponent(location.pathname.split("/")[2] || "");
@@ -51,50 +52,172 @@ function setStatus(msg, kind = "info") {
 }
 
 // ------------------------------------------------------------------ map
-const map = L.map("map", { zoomControl: true }).setView([43.6535, -79.3839], 13);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · bars: <a href="https://overturemaps.org">Overture Maps</a>',
-}).addTo(map);
-const crawlLayer = L.layerGroup().addTo(map);
-let lastRouteKey = "";
+// What the map shows besides the crawl itself. live.js sets current (the stop the group is at)
+// and people (friends sharing their location).
+const mapState = {
+  route: null, routeKey: "", // {legs, geometry, source} for the current stops
+  roads: [], roadsKey: null,
+  me: null, // {lat, lon} while "Show me" is on: this phone only, nothing is sent
+  people: [],
+  current: null,
+  activeStep: null, // "leg:step" highlighted on the map
+};
 let fitted = false;
 
-function numberedIcon(n, extra = "") {
-  return L.divIcon({ className: "", html: `<div class="stop-marker ${extra}" style="width:26px;height:26px">${n}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+const crawlMap = CrawlMap.create($("#map"), {
+  label: "Map of the crawl route",
+  onStop: (i) => {
+    const li = document.querySelector(`#stops [data-stop="${i}"]`);
+    if (li && li.offsetParent) { li.scrollIntoView({ behavior: "smooth", block: "center" }); flash(li); }
+    focusPoint(mapStops()[i]);
+  },
+  onExtra: (i) => {
+    const card = $("#suggestions").children[i];
+    if (card) { card.scrollIntoView({ behavior: "smooth", block: "center" }); flash(card); }
+  },
+  onPerson: (i) => focusPoint(mapState.people[i]),
+});
+
+const mapStops = () => (view?.crawl.stops || []).filter((s) => s.bar).map((s) => s.bar);
+const focusPoint = (p, size = 300) => p && crawlMap.focus([[p.lat, p.lon]], size);
+
+function flash(el) {
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
 }
 
-async function drawMap() {
-  const stops = view.crawl.stops.filter((s) => s.bar);
-  const sugs = view.suggestions;
-  const key = JSON.stringify([stops.map((s) => s.bar_id), sugs.map((s) => s.id)]);
-  if (key === lastRouteKey) return;
-  lastRouteKey = key;
-  crawlLayer.clearLayers();
-  const pts = stops.map((s) => [s.bar.lat, s.bar.lon]);
-  stops.forEach((s, i) => {
-    L.marker(pts[i], { icon: numberedIcon(i + 1), zIndexOffset: 1000 })
-      .bindPopup(`<div class="popup-name">${i + 1}. ${esc(s.bar.name)}</div><div class="popup-meta">${esc(s.arrive_at || "")}${s.bar.address ? " · " + esc(s.bar.address) : ""}</div>`)
-      .addTo(crawlLayer);
-  });
-  sugs.forEach((s) => {
-    L.marker([s.bar.lat, s.bar.lon], { icon: numberedIcon("?", "preview"), zIndexOffset: 500 })
-      .bindPopup(`<div class="popup-name">Suggested: ${esc(s.bar.name)}</div>`).addTo(crawlLayer);
-  });
-  if (!fitted && pts.length) {
-    fitted = true;
-    if (pts.length === 1) map.setView(pts[0], 16);
-    else map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 17 });
-  }
-  if (pts.length < 2) return;
-  let line = pts, dashed = true;
-  try {
-    const route = await api("/api/route", { method: "POST", body: { points: pts } });
-    if (route.geometry?.length > 1) { line = route.geometry; dashed = route.source !== "osrm"; }
-  } catch (_) {}
-  if (key !== lastRouteKey) return;
-  L.polyline(line, { color: "#111111", weight: 4, opacity: 0.9, dashArray: dashed ? "6 8" : null }).addTo(crawlLayer);
+/** Redraw the map from the crawl, its walking route and whatever live.js added. */
+function drawMap({ refit = false } = {}) {
+  if (!view) return;
+  const bars = mapStops();
+  const [leg, step] = (mapState.activeStep || "").split(":").map(Number);
+  crawlMap.update({
+    stops: bars.map((b, i) => ({ lat: b.lat, lon: b.lon, name: b.name, active: mapState.current === i })),
+    route: mapState.route?.geometry || [],
+    legs: mapState.route?.legs || [],
+    estimated: mapState.route?.source === "estimate",
+    roads: mapState.roads,
+    extras: view.suggestions.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: `Suggested: ${s.bar.name}`, label: "?" })),
+    people: mapState.people,
+    me: mapState.me,
+    highlight: mapState.activeStep ? mapState.route?.legs?.[leg]?.steps?.[step]?.path : null,
+  }, { refit });
 }
+
+/** Load the walking route and the streets when the stops change (the server caches both). */
+async function loadRoute() {
+  const bars = mapStops();
+  const key = JSON.stringify(bars.map((b) => [b.lat, b.lon]));
+  if (key === mapState.routeKey) return;
+  mapState.routeKey = key;
+  mapState.route = null;
+  mapState.activeStep = null;
+  const refit = !fitted && bars.length > 0;
+  if (refit) fitted = true;
+  drawMap({ refit });
+  loadRoads(bars);
+  if (bars.length < 2) return;
+  try {
+    const route = await api("/api/route", { method: "POST", body: { points: bars.map((b) => [b.lat, b.lon]) } });
+    if (key !== mapState.routeKey) return; // the stops changed meanwhile
+    mapState.route = route;
+    drawMap();
+    renderDirections();
+  } catch (e) {
+    console.warn("route failed", e);
+    mapState.routeKey = ""; // try again on the next refresh
+  }
+}
+
+async function loadRoads(bars) {
+  if (!bars.length) return;
+  const [[s, w], [n, e]] = CrawlMap.bounds(bars.map((b) => [b.lat, b.lon]), 600);
+  const key = [s, w, n, e].map((v) => v.toFixed(3)).join(",");
+  if (key === mapState.roadsKey) return;
+  mapState.roadsKey = key;
+  $("#map").classList.add("loading");
+  try {
+    const roads = await api(`/api/map/roads?south=${s}&west=${w}&north=${n}&east=${e}`);
+    if (mapState.roadsKey !== key) return;
+    mapState.roads = roads;
+    drawMap();
+  } catch (e) {
+    console.warn("streets failed", e);
+    mapState.roadsKey = null;
+  } finally {
+    $("#map").classList.remove("loading");
+  }
+}
+
+// "Show me": your position on the map, from this phone only. Nothing is sent anywhere
+// (sharing your spot with the group is the separate switch in the live view).
+let showMeWatch = null;
+function toggleShowMe() {
+  const btn = $("#locate-btn");
+  const off = () => { btn.setAttribute("aria-pressed", "false"); btn.textContent = "Show me"; };
+  if (showMeWatch != null) {
+    navigator.geolocation.clearWatch(showMeWatch);
+    showMeWatch = null; mapState.me = null;
+    off(); drawMap();
+    return;
+  }
+  if (!navigator.geolocation) { setStatus("This browser can't share your location.", "error"); return; }
+  let first = true;
+  btn.setAttribute("aria-pressed", "true"); btn.textContent = "Locating…";
+  showMeWatch = navigator.geolocation.watchPosition((pos) => {
+    mapState.me = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+    btn.textContent = "Hide me";
+    drawMap();
+    if (first) { first = false; crawlMap.focus([[mapState.me.lat, mapState.me.lon]], 400); }
+  }, (err) => {
+    setStatus(err.code === 1 ? "Location is blocked for this site. Allow it in your browser settings to see yourself on the map." : "Couldn't find your location.", "error");
+    if (showMeWatch != null) navigator.geolocation.clearWatch(showMeWatch);
+    showMeWatch = null; mapState.me = null;
+    off(); drawMap();
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+}
+$("#locate-btn").addEventListener("click", toggleShowMe);
+
+// ------------------------------------------------------------------ directions
+const openLegs = new Set(); // walks opened in the route list, kept open across refreshes
+
+/** The walk between stop i-1 and stop i as a collapsible list of steps. */
+function legItem(i) {
+  const stops = view.crawl.stops;
+  const leg = mapState.route?.legs?.[i - 1];
+  const mins = leg ? leg.walk_min : stops[i].walk_min_from_prev;
+  const li = document.createElement("li");
+  li.className = "leg walk";
+  li.dataset.to = i;
+  const head = `🚶 Walk ${Math.max(1, Math.round(mins || 0))} min${leg ? ` · ${fmtDist(leg.distance_m)}` : ""}`;
+  if (!leg?.steps?.length) { li.textContent = head; return li; }
+  li.innerHTML = `<details ${openLegs.has(i) ? "open" : ""}><summary>${head}</summary><ol class="steps">${stepsHtml(leg, i - 1, stops[i].bar?.name || "", mapState.activeStep)}</ol></details>`;
+  li.querySelector("details").addEventListener("toggle", (e) => { if (e.target.open) openLegs.add(i); else openLegs.delete(i); });
+  return li;
+}
+
+/** Fill the walk items in the route list with the walking steps once the route is in. */
+function renderDirections() {
+  document.querySelectorAll("#stops li.walk").forEach((old) => old.replaceWith(legItem(Number(old.dataset.to))));
+  window.renderLiveDirections?.();
+}
+
+/** A tap on a walking step shows that bit of the walk on the map. */
+function onStepClick(ev) {
+  const step = ev.target.closest("[data-step]");
+  if (!step) return;
+  const key = step.dataset.step;
+  mapState.activeStep = mapState.activeStep === key ? null : key;
+  document.querySelectorAll(".step.active").forEach((e) => e.classList.remove("active"));
+  if (mapState.activeStep) document.querySelectorAll(`.step[data-step="${key}"]`).forEach((e) => e.classList.add("active"));
+  drawMap();
+  const [li, si] = key.split(":").map(Number);
+  const st = mapState.route?.legs?.[li]?.steps?.[si];
+  if (st && mapState.activeStep) crawlMap.focus(st.path?.length ? st.path : [[st.lat, st.lon]], 250);
+}
+document.addEventListener("click", onStepClick);
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest?.("[data-step]")) onStepClick(e); });
 
 // ------------------------------------------------------------------ render
 function render() {
@@ -141,15 +264,13 @@ function render() {
   const ol = $("#stops");
   ol.innerHTML = "";
   crawl.stops.forEach((s, i) => {
-    if (i > 0 && s.walk_min_from_prev != null) {
-      const leg = document.createElement("li");
-      leg.className = "leg";
-      leg.textContent = `🚶 ${Math.max(1, Math.round(s.walk_min_from_prev))} min`;
-      ol.appendChild(leg);
+    if (i > 0 && (s.walk_min_from_prev != null || mapState.route?.legs?.[i - 1])) {
+      ol.appendChild(legItem(i));
     }
     const v = view.stop_votes[s.bar_id] || { up: 0, skip: 0, mine: 0 };
     const li = document.createElement("li");
     li.className = "stop";
+    li.dataset.stop = i;
     li.innerHTML = `
       <div class="num">${i + 1}</div>
       <div>
@@ -163,7 +284,7 @@ function render() {
     const [up, skip] = li.querySelectorAll(".vote");
     up.onclick = () => castVote("stop", s.bar_id, v.mine > 0 ? 0 : 1);
     skip.onclick = () => castVote("stop", s.bar_id, v.mine < 0 ? 0 : -1);
-    li.querySelector(".name").onclick = () => s.bar && map.setView([s.bar.lat, s.bar.lon], 17);
+    li.querySelector(".name").onclick = () => focusPoint(s.bar);
     ol.appendChild(li);
   });
 
@@ -189,7 +310,7 @@ function render() {
       card.querySelector(".accept").onclick = () => decide(sug.id, "accept");
       card.querySelector(".dismiss").onclick = () => decide(sug.id, "dismiss");
     }
-    card.querySelector(".name").onclick = () => map.setView([sug.bar.lat, sug.bar.lon], 17);
+    card.querySelector(".name").onclick = () => focusPoint(sug.bar);
     box.appendChild(card);
   }
   const sel = $("#suggest-after");
@@ -199,6 +320,7 @@ function render() {
 
   $("#updated").textContent = `Last change ${new Date(view.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. This page refreshes by itself.`;
   drawMap();
+  loadRoute();
 }
 
 function reportChanges(res) {
@@ -264,7 +386,7 @@ async function searchBars() {
     const li = document.createElement("li");
     li.innerHTML = `<div class="info"><div class="name">${esc(b.name)}</div><div class="meta">${esc(b.address || b.kind || "")}</div></div>
       <button ${taken.has(b.id) ? "disabled" : ""}>${taken.has(b.id) ? "Suggested" : "Suggest"}</button>`;
-    li.querySelector(".info").onclick = () => map.setView([b.lat, b.lon], 17);
+    li.querySelector(".info").onclick = () => focusPoint(b);
     li.querySelector("button").onclick = async () => {
       if (!view.me) { setStatus("Add your name and say whether you're in first.", "error"); $("#rsvp-name").focus(); return; }
       try {

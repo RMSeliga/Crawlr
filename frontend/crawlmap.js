@@ -51,7 +51,7 @@ const CrawlMap = (() => {
   }
 
   function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true,
-    onNearby = null, onEdgeDrop = null, onEdgeMenu = null } = {}) {
+    onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
     const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
@@ -79,8 +79,10 @@ const CrawlMap = (() => {
     // area: {type: "polygon", points} or {type: "circle", lat, lon, radius} drawn by the user.
     // water: polygon rings [[lat, lon], ...]; places: [{name, lat, lon}] (neighbourhood names);
     // maxView: how far out (metres across) the map may zoom, e.g. the whole city.
+    // extras: [{lat, lon, name, top, label}] (label defaults to the number);
+    // people: [{lat, lon, name, me, stale}] friends sharing their location on a live crawl.
     let data = { stops: [], route: [], end: null, roads: [], legs: [], extras: [], me: null, highlight: null, bars: [], area: null, frame: null,
-      water: [], places: [], maxView: 0 };
+      water: [], places: [], maxView: 0, people: [] };
     let mode = null; // null = pan; "shape" or "circle" = drawing
     let origin = null; // {lat, lon, kx}
     let fitBox = null; // [x, y, w, h] in map metres
@@ -328,9 +330,15 @@ const CrawlMap = (() => {
         if (b.color) g.style.setProperty("--k", b.color); // fill by bar kind
       });
       (data.extras || []).forEach((x, i) => mark(x.lat, x.lon, "cm-extra" + (x.top ? " cm-top" : ""),
-        `<circle r="10"/><text dy="0.35em" text-anchor="middle">${i + 1}</text>`, onExtra && (() => onExtra(i)), x.name));
+        `<circle r="10"/><text dy="0.35em" text-anchor="middle">${x.label ?? i + 1}</text>`, onExtra && (() => onExtra(i)), x.name));
       if (data.end) mark(data.end.lat, data.end.lon, "cm-end", `<circle r="9"/><text dy="0.35em" text-anchor="middle">🏁</text><text class="cm-pin-name" x="14" dy="0.35em"></text>`, null, data.end.name)
         .querySelector(".cm-pin-name").textContent = data.end.name || "";
+      // People under the stop pins, so a friend standing in a bar never hides its number.
+      (data.people || []).forEach((p, i) => {
+        const g = mark(p.lat, p.lon, "cm-person" + (p.me ? " cm-person-me" : "") + (p.stale ? " cm-stale" : ""),
+          `<circle r="12"/><text dy="0.35em" text-anchor="middle"></text>`, onPerson && (() => onPerson(i)), p.title || p.name);
+        g.querySelector("text").textContent = (p.name || "?").trim().charAt(0).toUpperCase() || "?";
+      });
       data.stops.forEach((s, i) => {
         const g = mark(s.lat, s.lon, "cm-stop" + (s.active ? " cm-active" : ""), `<circle r="13"/><text class="cm-num" dy="0.35em" text-anchor="middle">${i + 1}</text><text class="cm-pin-name" x="18" dy="0.35em"></text>`,
           onStop && (() => onStop(i)), s.name);

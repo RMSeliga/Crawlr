@@ -85,13 +85,13 @@ body[data-live="ended"] .plan-only { display: none !important; }
 .start-box { margin-top: 12px; padding-top: 12px; border-top: var(--bw) dashed var(--ink); display: grid; gap: 8px; }
 .start-box button.primary { min-height: 52px; font-size: 1.05rem; box-shadow: var(--shadow); }
 
-.person-marker {
-  width: 28px; height: 28px; border-radius: 50%; background: var(--green); color: var(--ink);
-  border: var(--bw) solid var(--ink); box-shadow: var(--shadow-sm);
-  display: grid; place-items: center; font-weight: 800; font-size: 0.8rem;
-}
-.person-marker.me { background: var(--blue); }
-.person-marker.stale { background: #cfc8b8; }
+/* walking steps: in the route list and the live "walk to the next bar" box */
+.leg.walk details summary { cursor: pointer; font-weight: 700; color: var(--ink); min-height: 32px; display: flex; align-items: center; }
+.leg.walk .steps { margin-top: 4px; color: var(--ink); }
+#live-directions h3 { font-size: 1.05rem; }
+#live-directions > .steps { margin: 0 0 8px; }
+#live-dir-all > summary { cursor: pointer; font-weight: 700; min-height: var(--tap); display: flex; align-items: center; border-top: 1px solid var(--hair); }
+.dir-stop.here { background: var(--tint-yellow); box-shadow: var(--shadow); }
 
 /* bonuses */
 .bonuses { background: var(--tint-pink); }
