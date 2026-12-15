@@ -39,6 +39,8 @@
       </form>
 
       <a id="resume" class="resume box" href="#crawl" hidden></a>
+
+      <a class="donate" href="https://revolut.me/rseliga" target="_blank" rel="noopener">🍺 Enjoying Crawlr? <b>Buy me a drink</b></a>
     </section>
 
     <!-- PLAN A CRAWL ------------------------------------------------------------ -->
@@ -49,6 +51,7 @@
         <fieldset>
           <legend>Where?</legend>
           <label class="check"><input type="radio" name="where" value="place" checked> Around a neighbourhood or address</label>
+          <label class="check"><input type="radio" name="where" value="draw"> Draw it on a map</label>
           <label class="check"><input type="radio" name="where" value="start"> Start at an address</label>
           <label class="check"><input type="radio" name="where" value="me"> Near me</label>
           <label class="check"><input type="radio" name="where" value="city"> Anywhere central</label>
@@ -57,6 +60,15 @@
             <button type="button" id="where-btn" class="ghost">Find</button>
           </div>
           <p id="where-found" class="muted" hidden></p>
+          <div id="area-picker" class="area-picker" hidden>
+            <div class="area-tools" role="group" aria-label="Drawing tools">
+              <button type="button" class="ghost small" data-draw="shape" aria-pressed="false">✏️ Draw a shape</button>
+              <button type="button" class="ghost small" data-draw="circle" aria-pressed="false">◯ Circle</button>
+              <button type="button" class="ghost small" id="area-clear">Clear</button>
+            </div>
+            <div id="area-map" class="area-map"></div>
+            <p id="area-hint" class="muted small">Drag to move the map; pinch or scroll to zoom. Then tap <b>Draw a shape</b> and trace your area, or <b>Circle</b> and drag out from the middle.</p>
+          </div>
           <label id="radius-label">Area size
             <select name="area_radius_m">
               <option value="800">Small (800 m around)</option>
@@ -75,8 +87,15 @@
           <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
           <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
         </fieldset>
-        <label>Mix it up <input name="variety" type="range" min="0" max="1" step="0.25" value="0.5">
-          <span class="range-ends"><span>Keep one vibe</span><span>Mix it up</span></span></label>
+        <div class="field">
+          <div class="label-row">
+            <label for="variety">Mix it up</label>
+            <button type="button" class="tip" aria-expanded="false" aria-controls="variety-tip" aria-label="What does Mix it up mean?">?</button>
+          </div>
+          <p id="variety-tip" class="tip-text" role="note" hidden>How different the bars on your crawl should be from each other. <b>Keep one vibe</b>: stick to one kind of bar, e.g. all cocktail bars. <b>Mix it up</b>: change kinds as you go, e.g. a pub, then a cocktail bar, then a dive bar. In the middle, Crawlr doesn't mind either way.</p>
+          <input id="variety" name="variety" type="range" min="0" max="1" step="0.25" value="0.5">
+          <span class="range-ends"><span>Keep one vibe</span><span>Mix it up</span></span>
+        </div>
 
         <details class="more" id="end-details">
           <summary>Plan end destination</summary>
@@ -175,6 +194,7 @@
     </section>
   </main>
 
+  <script src="/static/dragnum.js"></script>
   <script src="/static/crawlmap.js"></script>
   <script src="/static/app.js"></script>
 </body>

@@ -306,7 +306,7 @@ a.button.big, button.big { min-height: 60px; font-size: 1.2rem; box-shadow: var(
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .suggestion .sug-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .suggestion .sug-head h4 { margin: 0; }
-.sug-map { height: 150px; margin: 10px 0; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
+.sug-map { position: relative; height: 190px; margin: 10px 0; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--bg); overflow: hidden; }
 .suggestion button.use { width: 100%; margin-top: 6px; }
 
 /* crawl */
@@ -404,6 +404,43 @@ a.button.big, button.big { min-height: 60px; font-size: 1.2rem; box-shadow: var(
 .cm-controls button + button { border-top: var(--bw) solid var(--ink); }
 .cm-controls button:active { background: var(--tint-yellow); }
 .cm-note:not(:empty) { position: absolute; left: 10px; right: 60px; top: 10px; z-index: 2; font-size: 0.78rem; background: var(--tint-yellow); border: var(--bw) solid var(--ink); border-radius: 4px; padding: 2px 8px; }
-.cm-mini { position: relative; }
-.cm-mini .cm-svg { cursor: default; }
-.cm-mini-line { fill: none; stroke: var(--ink); stroke-dasharray: 1 6; stroke-linecap: round; }
+.cm-static .cm-svg { cursor: default; }
+.cm-static { touch-action: auto; } /* a preview never traps page scrolling */
+.cm-static::after { box-shadow: inset 0 0 24px 8px #efe3cb; }
+.cm-bar-dots { fill: none; stroke: var(--ink); stroke-opacity: 0.45; stroke-width: 5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.cm-area { fill: var(--accent); fill-opacity: 0.28; stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cm-area-preview { stroke-dasharray: 6 5; }
+.cm-drawing .cm-svg { cursor: crosshair; }
+
+/* area picker in the plan form */
+.area-picker { display: grid; gap: 8px; margin-top: 6px; }
+.area-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.area-tools button[aria-pressed=true] { background: var(--ink); color: var(--accent); }
+.area-map { position: relative; height: 58vh; height: 58svh; min-height: 280px; max-height: 520px; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); }
+#area-hint { margin: 0; }
+
+/* "?" tips */
+.field { display: grid; gap: 6px; }
+.label-row { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; font-weight: 600; }
+.prefs .label-row label { display: inline; }
+.tip {
+  width: 26px; height: 26px; border-radius: 50%; border: var(--bw) solid var(--ink); background: var(--card);
+  font-weight: 800; font-size: 0.85rem; cursor: pointer; display: grid; place-items: center; padding: 0;
+}
+.tip[aria-expanded=true] { background: var(--ink); color: var(--accent); }
+.tip-text { margin: 0; padding: 10px 12px; font-size: 0.88rem; background: var(--tint-yellow); border: var(--bw) solid var(--ink); border-radius: var(--r-sm); box-shadow: var(--shadow-sm); }
+
+/* drag-to-change numbers (dragnum.js) */
+input[type=number] { cursor: ew-resize; touch-action: pan-y; }
+input[type=number]:focus { cursor: text; }
+input[type=number].dragging { background: var(--tint-yellow); box-shadow: var(--shadow-sm); }
+body.dragging-number, body.dragging-number * { cursor: ew-resize !important; user-select: none; }
+
+/* small "buy me a drink" link on the home page */
+.donate {
+  justify-self: center; display: inline-flex; align-items: center; gap: 6px; margin-top: 6px;
+  padding: 6px 12px; min-height: 36px; font-size: 0.88rem; text-decoration: none;
+  border: var(--bw) solid var(--ink); border-radius: 999px; background: var(--card); box-shadow: var(--shadow-sm);
+}
+.donate:hover { background: var(--tint-pink); }
+.donate:active { transform: translate(2px, 2px); box-shadow: none; }

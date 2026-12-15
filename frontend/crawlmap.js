@@ -50,26 +50,32 @@ const CrawlMap = (() => {
     return [[s - dLat, w - dLon], [n + dLat, e + dLon]];
   }
 
-  function create(container, { onStop = null, onExtra = null, onStep = null } = {}) {
+  function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
-    const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": "Map of the crawl route" }, container);
+    const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
     const defs = el("defs", {}, svg);
     const marker = el("marker", { id: `cm-arrow-${Math.random().toString(36).slice(2, 8)}`, viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 3, markerHeight: 3, orient: "auto-start-reverse" }, defs);
     el("path", { d: "M 0 0 L 10 5 L 0 10 z", class: "cm-arrowhead" }, marker);
     const gRoads = el("g", { class: "cm-roads" }, svg);
+    const gBars = el("g", { class: "cm-bars" }, svg);
+    const gArea = el("g", { class: "cm-area-layer" }, svg);
     const gRoute = el("g", { class: "cm-route-layer" }, svg);
     const gLabels = el("g", { class: "cm-labels" }, svg);
     const gMarks = el("g", { class: "cm-marks" }, svg);
     const controls = document.createElement("div");
     controls.className = "cm-controls";
     controls.innerHTML = `<button type="button" data-z="in" aria-label="Zoom in">+</button><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="fit" aria-label="Show the whole crawl">⤢</button>`;
-    container.appendChild(controls);
+    if (interactive) container.appendChild(controls);
+    else container.classList.add("cm-static");
     const note = document.createElement("div");
     note.className = "cm-note";
     container.appendChild(note);
 
-    let data = { stops: [], route: [], end: null, roads: [], legs: [], extras: [], me: null, highlight: null };
+    // frame: {lat, lon, radius} to show when there are no stops (the area picker).
+    // area: {type: "polygon", points} or {type: "circle", lat, lon, radius} drawn by the user.
+    let data = { stops: [], route: [], end: null, roads: [], legs: [], extras: [], me: null, highlight: null, bars: [], area: null, frame: null };
+    let mode = null; // null = pan; "shape" or "circle" = drawing
     let origin = null; // {lat, lon, kx}
     let fitBox = null; // [x, y, w, h] in map metres
     let view = null;
@@ -77,6 +83,21 @@ const CrawlMap = (() => {
     const project = (lat, lon) => [(lon - origin.lon) * origin.kx, (origin.lat - lat) * M_PER_DEG];
     const pathD = (pts) => pts.map(([lat, lon], i) => { const [x, y] = project(lat, lon); return `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`; }).join("");
     const pxPerM = () => (view ? container.clientWidth / view[2] : 1);
+    const unproject = (x, y) => [origin.lat - y / M_PER_DEG, origin.lon + x / origin.kx];
+    /** Screen position of a pointer event -> map metres. */
+    const toMap = (ev) => {
+      const r = svg.getBoundingClientRect();
+      return [view[0] + ((ev.clientX - r.left) / r.width) * view[2], view[1] + ((ev.clientY - r.top) / r.height) * view[3]];
+    };
+    let viewTimer = null;
+    function viewChanged() {
+      if (!onView || !view || !origin) return;
+      clearTimeout(viewTimer);
+      viewTimer = setTimeout(() => {
+        const [n, w] = unproject(view[0], view[1]), [s, e] = unproject(view[0] + view[2], view[1] + view[3]);
+        onView({ south: s, west: w, north: n, east: e });
+      }, 350);
+    }
 
     function setView(v) {
       if (!container.clientWidth || !container.clientHeight || !v.every(Number.isFinite)) { pendingFit = true; return; }
@@ -85,6 +106,7 @@ const CrawlMap = (() => {
       // Keep text and pins the same size on screen at any zoom.
       const s = 1 / pxPerM();
       svg.style.setProperty("--cm-s", s);
+      viewChanged();
       gMarks.querySelectorAll("[data-at]").forEach((g) => g.setAttribute("transform", `translate(${g.dataset.at}) scale(${s})`));
       // Stop names: hide a name that would overlap another pin or name at this zoom.
       const boxes = [];
@@ -143,11 +165,13 @@ const CrawlMap = (() => {
     // ---- drawing -------------------------------------------------------------
     function draw() {
       const pts = [...data.stops.map((s) => [s.lat, s.lon]), ...(data.route || []), ...(data.end ? [[data.end.lat, data.end.lon]] : [])];
-      [gRoads, gRoute, gLabels, gMarks].forEach((g) => (g.innerHTML = ""));
+      [gRoads, gBars, gArea, gRoute, gLabels, gMarks].forEach((g) => (g.innerHTML = ""));
       note.textContent = "";
+      const framed = !pts.length && data.frame;
+      if (framed) pts.push(...bounds([[data.frame.lat, data.frame.lon]], data.frame.radius));
       if (!pts.length) { fitBox = null; return; }
-      let [[s, w], [n, e]] = bounds(pts, 120);
-      e += (e - w) * 0.25; // room for the stop names, which sit right of the pins
+      let [[s, w], [n, e]] = bounds(pts, framed ? 0 : 120);
+      if (!framed) e += (e - w) * 0.25; // room for the stop names, which sit right of the pins
       const lat0 = (s + n) / 2;
       origin = { lat: n, lon: w, kx: M_PER_DEG * Math.cos(lat0 * Math.PI / 180) };
       const [x1, y1] = project(n, e), [x0, y0] = project(s, w);
@@ -166,6 +190,12 @@ const CrawlMap = (() => {
       }
       const onRoute = near.filter((r) => r.name && routeStreets.has(r.name)); // drawn a little bolder
       if (onRoute.length) el("path", { d: onRoute.map((r) => pathD(r.coords)).join(""), class: "cm-road cm-route-street" }, gRoads);
+
+      // Bars as small dots (one path: a zero-length segment per bar, drawn with round caps).
+      if (data.bars?.length) {
+        el("path", { class: "cm-bar-dots", d: data.bars.map((b) => { const [x, y] = project(b.lat, b.lon); return `M${x.toFixed(1)} ${y.toFixed(1)}h0`; }).join("") }, gBars);
+      }
+      drawArea(data.area);
 
       // The walking route, with a lighter line for the walk to the end destination.
       const line = data.route?.length > 1 ? data.route : data.stops.map((s) => [s.lat, s.lon]);
@@ -239,15 +269,77 @@ const CrawlMap = (() => {
         g.querySelector(".cm-pin-name").textContent = s.name || "";
       });
       if (data.me) mark(data.me.lat, data.me.lon, "cm-me", `<circle class="cm-me-halo" r="16"/><circle r="7"/>`, null, "You are here");
-      if (data.estimated) note.textContent = "Street routing unavailable: straight lines between stops";
+      if (data.estimated && !data.preview) note.textContent = "Street routing unavailable: straight lines between stops";
+    }
+
+    function drawArea(area, preview = false) {
+      gArea.innerHTML = "";
+      if (!area || !origin) return;
+      const cls = "cm-area" + (preview ? " cm-area-preview" : "");
+      if (area.type === "circle") {
+        const [x, y] = project(area.lat, area.lon);
+        el("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: area.radius.toFixed(1), class: cls }, gArea);
+      } else if (area.points?.length > 1) {
+        el("path", { d: pathD(area.points) + (preview ? "" : "Z"), class: cls }, gArea);
+      }
+    }
+
+    // ---- drawing an area -------------------------------------------------------
+    let sketch = null; // {type, pts (map metres) | centre}
+    function sketchArea(sk = sketch) {
+      if (sk.type === "circle") {
+        const [cx, cy] = sk.centre, [x, y] = sk.to || sk.centre;
+        const [lat, lon] = unproject(cx, cy);
+        return { type: "circle", lat, lon, radius: Math.max(Math.hypot(x - cx, y - cy), 1) };
+      }
+      return { type: "polygon", points: sk.pts.map(([x, y]) => unproject(x, y)) };
+    }
+    function startSketch(ev) {
+      const p = toMap(ev);
+      sketch = mode === "circle" ? { type: "circle", centre: p } : { type: "polygon", pts: [p] };
+    }
+    function moveSketch(ev) {
+      const p = toMap(ev);
+      if (sketch.type === "circle") sketch.to = p;
+      else {
+        const last = sketch.pts[sketch.pts.length - 1];
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) * pxPerM() < 4) return; // every few pixels is plenty
+        sketch.pts.push(p);
+      }
+      drawArea(sketchArea(), true);
+    }
+    function endSketch() {
+      const done = sketch;
+      sketch = null;
+      if (!done) return;
+      let area = null;
+      if (done.type === "circle") {
+        area = sketchArea(done);
+        if (area.radius * pxPerM() < 12) area = null; // a tap, not a circle
+      } else {
+        // Keep points at least ~8 px apart, at most 200 of them.
+        const k = 8 / pxPerM();
+        let pts = done.pts.filter((p, i, all) => i === 0 || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) >= k);
+        if (pts.length > 200) { const step = pts.length / 200; pts = Array.from({ length: 200 }, (_, i) => pts[Math.floor(i * step)]); }
+        if (pts.length >= 3) area = { type: "polygon", points: pts.map(([x, y]) => unproject(x, y)) };
+      }
+      data.area = area || data.area;
+      drawArea(data.area);
+      if (area && onDraw) onDraw(area);
     }
 
     // ---- pan & zoom ------------------------------------------------------------
     const pointers = new Map();
+    if (interactive) {
     let pinch = null, drag = null, lastTap = 0;
     svg.addEventListener("pointerdown", (ev) => {
       if (ev.target.closest("[role=button]")) return;
       svg.setPointerCapture(ev.pointerId);
+      if (mode && view) {
+        if (!sketch && !pointers.size) startSketch(ev);
+        pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
+        return;
+      }
       pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
       if (pointers.size === 1) {
         drag = { x: ev.clientX, y: ev.clientY, view: [...(view || [0, 0, 1, 1])] };
@@ -262,6 +354,7 @@ const CrawlMap = (() => {
     });
     svg.addEventListener("pointermove", (ev) => {
       if (!pointers.has(ev.pointerId) || !view) return;
+      if (sketch) { moveSketch(ev); return; }
       pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
       const r = svg.getBoundingClientRect();
       if (pinch && pointers.size === 2) {
@@ -274,7 +367,7 @@ const CrawlMap = (() => {
         setView([drag.view[0] - (ev.clientX - drag.x) * k, drag.view[1] - (ev.clientY - drag.y) * k, drag.view[2], drag.view[3]]);
       }
     });
-    const up = (ev) => { pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
+    const up = (ev) => { if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
     svg.addEventListener("wheel", (ev) => {
@@ -286,6 +379,8 @@ const CrawlMap = (() => {
       const z = ev.target.closest("button")?.dataset.z;
       if (z === "in") zoomAt(1.5); else if (z === "out") zoomAt(1 / 1.5); else if (z === "fit") fit();
     });
+    }
+
     new ResizeObserver(() => {
       if (!container.clientWidth || !container.clientHeight) return;
       if (pendingFit || !view) { fit(); return; }
@@ -301,31 +396,12 @@ const CrawlMap = (() => {
         if (refit || !view) fit(); else setView(view);
       },
       fit,
+      /** null = drag to pan; "shape" = trace an area; "circle" = drag out a circle. */
+      setMode(m) { mode = m; container.classList.toggle("cm-drawing", !!m); },
       focus,
       get data() { return data; },
     };
   }
 
-  /** A small static map (no streets, no controls) for a suggestion card. */
-  function mini(container, stops, end = null) {
-    container.classList.add("cm-mini");
-    container.innerHTML = "";
-    const pts = [...stops.map((s) => [s.lat, s.lon]), ...(end ? [[end.lat, end.lon]] : [])];
-    if (!pts.length) return;
-    const [[s, w], [n, e]] = bounds(pts, 60);
-    const kx = M_PER_DEG * Math.cos(((s + n) / 2) * Math.PI / 180);
-    const W = Math.max((e - w) * kx, 150), H = Math.max((n - s) * M_PER_DEG, 150);
-    const P = (lat, lon) => [((lon - w) * kx).toFixed(1), ((n - lat) * M_PER_DEG).toFixed(1)];
-    const svg = el("svg", { class: "cm-svg", viewBox: `0 0 ${W.toFixed(0)} ${H.toFixed(0)}`, preserveAspectRatio: "xMidYMid meet", "aria-hidden": "true" }, container);
-    const k = Math.max(W, H) / 160; // marker size relative to the drawing
-    if (pts.length > 1) el("polyline", { points: pts.map((p) => P(...p).join(",")).join(" "), class: "cm-mini-line", "stroke-width": (3 * k).toFixed(1) }, svg);
-    stops.forEach((st, i) => {
-      const [x, y] = P(st.lat, st.lon);
-      const g = el("g", { class: "cm-stop", transform: `translate(${x} ${y}) scale(${k.toFixed(2)})` }, svg);
-      g.innerHTML = `<circle r="9"/><text class="cm-num" dy="0.35em" text-anchor="middle" font-size="10">${i + 1}</text>`;
-    });
-    if (end) { const [x, y] = P(end.lat, end.lon); el("g", { class: "cm-end", transform: `translate(${x} ${y}) scale(${k.toFixed(2)})` }, svg).innerHTML = `<circle r="7"/><text dy="0.35em" text-anchor="middle" font-size="8">🏁</text>`; }
-  }
-
-  return { create, mini, bounds };
+  return { create, bounds };
 })();

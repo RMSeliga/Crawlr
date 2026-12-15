@@ -26,7 +26,7 @@ from collections import defaultdict
 from datetime import date as _date
 from typing import Iterable, Optional
 
-from .geo import estimate_walk_min, format_hhmm, haversine_m, parse_hhmm
+from .geo import estimate_walk_min, format_hhmm, haversine_m, in_polygon, parse_hhmm
 from .hours import open_status
 from .models import Bar, EndLeg, Place, Prefs, Stop, Suggestion, SwapOption
 from . import config
@@ -107,7 +107,9 @@ def _filter(bars: list[Bar], prefs: Prefs) -> list[Bar]:
     if prefs.exclude:
         out = set(prefs.exclude) - must
         bars = [b for b in bars if b.id not in out]
-    if prefs.area_lat is not None and prefs.area_lon is not None:
+    if prefs.area_polygon:
+        bars = [b for b in bars if b.id in must or in_polygon(b.lat, b.lon, prefs.area_polygon)]
+    elif prefs.area_lat is not None and prefs.area_lon is not None:
         r = prefs.area_radius_m
         bars = [b for b in bars if b.id in must or haversine_m(prefs.area_lat, prefs.area_lon, b.lat, b.lon) <= r]
     return bars
@@ -364,7 +366,9 @@ def _to_suggestion(ctx: _Ctx, order: list[int], walks: list[float], score: float
         reasons.append(f"{hits} of {n} match your vibe")
     reasons.append(f"About {math.ceil(total)} min of walking in total")
     reasons.append("Mix of " + ", ".join(k.replace("_", " ") for k in kinds))
-    if p.area_lat is not None and p.area_lon is not None:
+    if p.area_polygon:
+        reasons.append("All bars inside the area you drew")
+    elif p.area_lat is not None and p.area_lon is not None:
         reasons.append(f"All bars within {p.area_radius_m / 1000:g} km of your chosen area")
     if ctx.start_walk is not None:
         reasons.append(f"First bar is about {math.ceil(ctx.start_walk[order[0]])} min from your starting point")
