@@ -121,6 +121,23 @@ reach the link once Crawlr runs on a public address; set
 `CRAWLR_PUBLIC_BASE_URL` (e.g. `https://crawlr.example.com`) there so links and
 previews use it.
 
+## Hosting (Railway)
+
+`railway.json` tells Railway how to build and start Crawlr. Railway installs
+`requirements.txt` on Python 3.14 (`.python-version`), starts uvicorn on `$PORT`
+and waits for `GET /api/health` before switching traffic.
+
+Run one instance only (SQLite lives on one disk). In the Railway service:
+
+1. Region: US East (Virginia).
+2. Add a volume mounted at `/data`.
+3. Variables: `CRAWLR_DATA_DIR=/data` and
+   `CRAWLR_PUBLIC_BASE_URL=https://<your domain>` (the `*.up.railway.app` address
+   until the custom domain is set up).
+
+Every merge to `master` redeploys. With a volume attached, a deploy has a few
+seconds of downtime.
+
 ## Known gaps (v1)
 
 * Friends can open shared links only while `run-crawlr-public.bat` is running,
