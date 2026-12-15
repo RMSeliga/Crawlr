@@ -9,13 +9,13 @@ const KINDS = {
   cocktail_bar: { label: "Cocktail bar", color: "#d6336c" },
   wine_bar: { label: "Wine bar", color: "#8e1b3f" },
   sports_bar: { label: "Sports bar", color: "#1c7ed6" },
-  beer_bar: { label: "Beer bar", color: "#e8a317" },
-  brewery: { label: "Brewery", color: "#c08b0f" },
+  craft_beer: { label: "Craft beer", color: "#e8a317" },
   nightclub: { label: "Nightclub", color: "#212529" },
   lounge: { label: "Lounge", color: "#5f3dc4" },
   dive_bar: { label: "Dive bar", color: "#495057" },
   lgbtq_bar: { label: "LGBTQ+ bar", color: "#e64980" },
 };
+KINDS.beer_bar = KINDS.brewery = KINDS.craft_beer; // older saved crawls
 const kindLabel = (k) => (KINDS[k] || { label: k || "Bar" }).label;
 const kindColor = (k) => (KINDS[k] || { color: "#6c3fd1" }).color;
 
@@ -735,7 +735,6 @@ function planningPrefs() {
     max_total_walk_min: f.max_total_walk_min.value ? Number(f.max_total_walk_min.value) : null,
     start_time: f.start_time.value || "20:00",
     minutes_per_stop: defaultStay(),
-    variety: Number(f.variety.value),
     vibes: ticked.length ? ticked : null,
     kinds: ticked.length && f.strict_kinds.checked ? ticked : null,
   };
@@ -1110,7 +1109,7 @@ $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
     setDrawMode(b.getAttribute("aria-pressed") === "true" ? null : b.dataset.draw);
   }));
   $("#area-clear").addEventListener("click", () => { state.drawnArea = null; setDrawMode(null); areaMap?.update({ area: null }); });
-  // The "?" next to Mix it up: tap or click to open, again or anywhere else to close.
+  // "?" tip buttons: tap or click to open, again or anywhere else to close.
   document.querySelectorAll(".tip").forEach((tip) => {
     const text = document.getElementById(tip.getAttribute("aria-controls"));
     tip.addEventListener("click", (e) => { e.stopPropagation(); const open = text.hidden; text.hidden = !open; tip.setAttribute("aria-expanded", String(open)); });
