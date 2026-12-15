@@ -3,10 +3,9 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-# Older kinds folded into one, so bars cached or saved before the merge still match.
-KIND_ALIASES = {"beer_bar": "craft_beer", "brewery": "craft_beer"}
+from .kinds import normalize_kind, refine_kind
 
 
 class Bar(BaseModel):
@@ -14,17 +13,18 @@ class Bar(BaseModel):
     name: str
     lat: float
     lon: float
-    kind: str = "bar"  # bar, pub, cocktail_bar, wine_bar, sports_bar, nightclub, craft_beer, ...
+    kind: str = "bar"  # bar, pub, cocktail_bar, wine_bar, sports_bar, nightclub, craft_beer, bar_grill, ... ("bar" = Local bar)
     address: Optional[str] = None
     website: Optional[str] = None
     opening_hours: Optional[str] = None
     source: str = ""
     confidence: Optional[float] = None
 
-    @field_validator("kind")
-    @classmethod
-    def _fold_kind(cls, v: str) -> str:
-        return KIND_ALIASES.get(v, v)
+    @model_validator(mode="after")
+    def _refine_kind(self) -> "Bar":
+        # Runs on every load, so bars cached before a kind change are sorted too.
+        self.kind = refine_kind(self.kind, self.name)
+        return self
 
 
 class BBox(BaseModel):
@@ -85,11 +85,9 @@ class Prefs(BaseModel):
     max_total_walk_min: Optional[float] = None
     kinds: Optional[list[str]] = None  # hard filter: only these kinds (None = any kind)
     vibes: Optional[list[str]] = None  # soft: kinds the user would like; they score higher
-
-    @field_validator("kinds", "vibes")
-    @classmethod
-    def _fold_kinds(cls, v: Optional[list[str]]) -> Optional[list[str]]:
-        return None if v is None else list(dict.fromkeys(KIND_ALIASES.get(k, k) for k in v))
+    # Optional split of the ticked vibes, e.g. {"pub": 0.5, "wine_bar": 0.25, "craft_beer": 0.25}:
+    # the crawl aims for about that share of stops of each kind. Implies vibes.
+    vibe_shares: Optional[dict[str, float]] = Field(None, max_length=20)
     start_time: str = "20:00"
     date: Optional[str] = None  # "YYYY-MM-DD" of the crawl, for opening hours; None = today
     minutes_per_stop: int = Field(30, ge=10, le=240)
@@ -100,6 +98,32 @@ class Prefs(BaseModel):
     area_radius_m: float = Field(1500, gt=0, le=20000)
     # Or an area drawn on the map: [[lat, lon], ...], closed automatically. Wins over the circle.
     area_polygon: Optional[list[list[float]]] = Field(None, min_length=3, max_length=500)
+
+    @field_validator("kinds", "vibes")
+    @classmethod
+    def _fold_kinds(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        return None if v is None else list(dict.fromkeys(normalize_kind(k) for k in v))
+
+    @field_validator("vibe_shares")
+    @classmethod
+    def _fold_shares(cls, v: Optional[dict[str, float]]) -> Optional[dict[str, float]]:
+        if not v:
+            return None
+        out: dict[str, float] = {}
+        for k, share in v.items():
+            if share < 0 or share != share:
+                raise ValueError("vibe shares must be zero or more")
+            out[normalize_kind(k)] = out.get(normalize_kind(k), 0.0) + share
+        total = sum(out.values())
+        if total <= 0:
+            return None
+        return {k: share / total for k, share in out.items() if share > 0}
+
+    @model_validator(mode="after")
+    def _shares_imply_vibes(self) -> "Prefs":
+        if self.vibe_shares:
+            self.vibes = list(dict.fromkeys([*(self.vibes or []), *self.vibe_shares]))
+        return self
     start_lat: Optional[float] = None  # optional: start near this point
     start_lon: Optional[float] = None
     end: Optional[EndPref] = None  # optional: finish near a subway station or an address
@@ -121,6 +145,7 @@ class Suggestion(BaseModel):
     score: float
     reasons: list[str] = Field(default_factory=list)
     end_leg: Optional[EndLeg] = None
+    where: Optional[str] = None  # e.g. "Trinity Bellwoods, near Queen St W & Ossington Ave"
 
 
 class SwapOption(BaseModel):

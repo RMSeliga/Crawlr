@@ -84,8 +84,17 @@
         <label>Start time <input name="start_time" type="time" value="20:00"></label>
         <fieldset>
           <legend>Vibe (none ticked = anything)</legend>
+          <div class="label-row"><span class="muted">What the kinds mean</span>
+            <button type="button" class="tip" aria-expanded="false" aria-controls="vibe-tip" aria-label="What do the bar kinds mean?">?</button></div>
+          <div id="vibe-tip" class="tip-text" role="note" hidden></div>
           <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
-          <label class="check"><input name="strict_kinds" type="checkbox"> Only these kinds</label>
+          <div id="vibe-split" class="split-wrap" hidden>
+            <p class="muted split-help">Drag the dividers to set how much of each.</p>
+            <div class="split" id="split-bar"></div>
+            <ul class="split-legend" id="split-legend"></ul>
+            <p class="split-sum" id="split-sum" aria-live="polite"></p>
+          </div>
+          <p id="split-note" class="muted" hidden></p>
         </fieldset>
 
         <details class="more" id="end-details">
@@ -134,6 +143,7 @@
             <label class="time-label">Start <input id="start-time" type="time" value="20:00"></label>
           </div>
           <div id="totals" class="totals" hidden></div>
+          <p class="muted small map-tip">White dots on the map are other bars nearby. Tap one to add it, or drag a walk between two stops onto it (on a phone, press and hold the walk first). Right-click or hold a walk for a list.</p>
 
           <nav class="tabs" role="tablist">
             <button class="tab active" data-tab="route" role="tab" type="button">Directions</button>

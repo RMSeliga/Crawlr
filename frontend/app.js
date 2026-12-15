@@ -4,20 +4,21 @@
 "use strict";
 
 const KINDS = {
-  bar: { label: "Bar", color: "#6c3fd1" },
-  pub: { label: "Pub", color: "#b5651d" },
-  cocktail_bar: { label: "Cocktail bar", color: "#d6336c" },
-  wine_bar: { label: "Wine bar", color: "#8e1b3f" },
-  sports_bar: { label: "Sports bar", color: "#1c7ed6" },
-  craft_beer: { label: "Craft beer", color: "#e8a317" },
-  nightclub: { label: "Nightclub", color: "#212529" },
-  lounge: { label: "Lounge", color: "#5f3dc4" },
-  dive_bar: { label: "Dive bar", color: "#495057" },
-  lgbtq_bar: { label: "LGBTQ+ bar", color: "#e64980" },
+  bar: { label: "Local bar", color: "#7b61ff", desc: "Everyday bars with no set style." },
+  pub: { label: "Pub", color: "#b5651d", desc: "Pubs and taverns: pints on tap, often pub food." },
+  cocktail_bar: { label: "Cocktail bar", color: "#ff5fb8", desc: "Mixed drinks, usually dimmer and dressier." },
+  wine_bar: { label: "Wine bar", color: "#8e1b3f", desc: "Wine by the glass, often small plates." },
+  craft_beer: { label: "Craft beer", color: "#f2a900", desc: "Breweries, taprooms and beer bars." },
+  bar_grill: { label: "Bar & grill", color: "#2ec27e", desc: "Bars that double as restaurants." },
+  sports_bar: { label: "Sports bar", color: "#1c7ed6", desc: "Big screens with the game on." },
+  nightclub: { label: "Nightclub", color: "#111111", desc: "Late, loud, with a dance floor." },
+  lounge: { label: "Lounge", color: "#12b5b0", desc: "Lounges, karaoke and hookah bars." },
+  dive_bar: { label: "Dive bar", color: "#8a8f98", desc: "Cheap and no-frills." },
+  lgbtq_bar: { label: "LGBTQ+ bar", color: "#e63946", desc: "LGBTQ+ bars and clubs." },
 };
 KINDS.beer_bar = KINDS.brewery = KINDS.craft_beer; // older saved crawls
 const kindLabel = (k) => (KINDS[k] || { label: k || "Bar" }).label;
-const kindColor = (k) => (KINDS[k] || { color: "#6c3fd1" }).color;
+const kindColor = (k) => (KINDS[k] || { color: "#7b61ff" }).color;
 
 const LS_CRAWL = "crawlr.crawl";
 const LS_CITY = "crawlr.city";
@@ -41,6 +42,7 @@ const state = {
   drawnArea: null, // {type: "polygon", points} or {type: "circle", lat, lon, radius} drawn on the area map
   swap: null, // {index, options, kinds:Set, shown:[]}
   me: null, // {lat, lon} while "Show me" is on
+  nearby: [], // other bars near the crawl, as drawn on the map (index = dot)
   activeStep: null, // "leg:step" highlighted on the map
 };
 
@@ -146,7 +148,7 @@ async function loadCity(query) {
 
 async function useCity(city) {
   const changed = state.city?.id !== city.id;
-  if (changed) { state.wherePick = null; state.endPick = null; state.drawnArea = null; areaRoads.clear(); }
+  if (changed) { state.wherePick = null; state.endPick = null; state.drawnArea = null; areaRoads.clear(); areaOverview = null; }
   state.city = city;
   localStorage.setItem(LS_CITY, city.id);
   $("#suggest-form").city.value = city.name;
@@ -154,7 +156,21 @@ async function useCity(city) {
   state.barsById = new Map(state.bars.map((b) => [b.id, b]));
   renderResults();
   renderKindChips();
+  loadOverview(city); // warms the city map (and the "where is this" names on suggestions)
   if (changed && whereChoice() === "draw") openAreaPicker();
+}
+
+/** Major roads, water and neighbourhood names for the whole city (one request per city). */
+const overviews = new Map(); // city id -> Promise
+function loadOverview(city) {
+  if (!overviews.has(city.id)) {
+    overviews.set(city.id, api(`/api/cities/${encodeURIComponent(city.id)}/overview`).catch((err) => {
+      console.warn("city overview failed", err);
+      overviews.delete(city.id); // try again next time
+      return null;
+    }));
+  }
+  return overviews.get(city.id);
 }
 
 /** The city typed in the plan form, loading it first if it changed. */
@@ -172,6 +188,9 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
     if (el && !$("#tab-route").hidden) { el.scrollIntoView({ behavior: "smooth", block: "center" }); flash(el); }
     focusStop(i);
   },
+  onNearby: (i) => nearbyMenu(i),
+  onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
+  onEdgeMenu: (leg, x, y) => edgeMenu(leg, x, y),
   onExtra: (i) => {
     const li = $("#swap-list").children[i];
     if (li) { li.scrollIntoView({ behavior: "smooth", block: "center" }); flash(li); }
@@ -205,6 +224,7 @@ function drawCrawl({ refit = false } = {}) {
     estimated: state.route?.source === "estimate",
     end: state.crawl.end_leg ? { lat: state.crawl.end_leg.lat, lon: state.crawl.end_leg.lon, name: state.crawl.end_leg.name } : null,
     roads: state.roads,
+    nearby: state.nearby = nearbyBars(),
     extras: state.swap?.shown?.map((o, n) => ({ lat: o.bar.lat, lon: o.bar.lon, name: o.bar.name, top: n < state.swap.topCount })) || [],
     me: state.me,
     highlight,
@@ -232,6 +252,86 @@ async function loadRoads() {
     $("#crawl-map").classList.remove("loading");
   }
 }
+
+// ------------------------------------------------------------------ add bars from the map
+/** Other bars close to the crawl, shown as small dots you can add. */
+function nearbyBars() {
+  const stops = state.crawl.stops;
+  if (stops.length < 1 || state.swap || !state.bars.length) return [];
+  const inCrawl = new Set(stops.map((s) => s.bar_id));
+  const near = (b) => Math.min(...stops.map((s) => haversine(s.bar.lat, s.bar.lon, b.lat, b.lon)));
+  return state.bars.filter((b) => !inCrawl.has(b.id))
+    .map((b) => ({ b, d: near(b) })).filter((x) => x.d < 600)
+    .sort((x, y) => x.d - y.d).slice(0, 120).map((x) => ({ ...x.b }));
+}
+
+/** Extra walking (metres, straight line) if bar goes in at position pos. */
+function detour(bar, pos) {
+  const st = state.crawl.stops, a = st[pos - 1]?.bar, b = st[pos]?.bar;
+  const d = (p, q) => haversine(p.lat, p.lon, q.lat, q.lon);
+  if (a && b) return d(a, bar) + d(bar, b) - d(a, b);
+  return d(a || b, bar);
+}
+
+function insertStop(bar, pos) {
+  if (!bar || state.crawl.stops.some((s) => s.bar_id === bar.id)) return;
+  closeMapMenu();
+  state.crawl.stops.splice(pos, 0, { bar_id: bar.id, bar, stay_min: defaultStay() });
+  state.crawl.id = null;
+  setStatus(`Added ${bar.name} as stop ${pos + 1}.`, "info", 3000);
+  crawlChanged();
+}
+
+const stopName = (i) => state.crawl.stops[i]?.bar.name;
+const fmtExtra = (m) => (m < 40 ? "on the way" : `+${Math.max(1, Math.round((m * 1.3) / 80))} min walking`);
+
+function nearbyMenu(i) {
+  const bar = state.nearby[i];
+  const n = state.crawl.stops.length;
+  const options = Array.from({ length: n + 1 }, (_, pos) => ({ pos, extra: detour(bar, pos) })).sort((a, b) => a.extra - b.extra);
+  const label = (pos) => (pos === 0 ? `First, before ${stopName(0)}` : pos === n ? `Last, after ${stopName(n - 1)}` : `Between ${stopName(pos - 1)} and ${stopName(pos)}`);
+  showMapMenu(`Add ${bar.name}?`, `${kindLabel(bar.kind)}${bar.address ? " · " + bar.address : ""}`,
+    options.slice(0, 3).map((o) => ({ label: label(o.pos), sub: fmtExtra(o.extra), onClick: () => insertStop(bar, o.pos) })));
+}
+
+function edgeMenu(leg, x, y) {
+  const options = state.nearby.map((b) => ({ b, extra: detour(b, leg + 1) })).sort((a, b) => a.extra - b.extra).slice(0, 6);
+  showMapMenu(`Add a stop between ${stopName(leg)} and ${stopName(leg + 1)}`, options.length ? "Closest to this walk:" : "No other bars close by.",
+    options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => insertStop(o.b, leg + 1) })));
+}
+
+function showMapMenu(title, sub, items) {
+  closeMapMenu();
+  const menu = document.createElement("div");
+  menu.id = "map-menu";
+  menu.className = "map-menu";
+  menu.setAttribute("role", "dialog");
+  menu.innerHTML = `<div class="map-menu-head"><div><b>${esc(title)}</b><div class="muted small">${esc(sub)}</div></div><button type="button" class="ghost small" aria-label="Close">✕</button></div><ul></ul>`;
+  const ul = menu.querySelector("ul");
+  for (const it of items) {
+    const li = document.createElement("li");
+    li.innerHTML = `<button type="button"><span>${esc(it.label)}</span><span class="muted small">${esc(it.sub || "")}</span></button>`;
+    li.querySelector("button").onclick = it.onClick;
+    ul.appendChild(li);
+  }
+  menu.querySelector(".map-menu-head button").onclick = closeMapMenu;
+  document.body.appendChild(menu);
+  if (window.matchMedia("(min-width: 900px)").matches && lastPointer) {
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.min(window.innerWidth - r.width - 12, Math.max(12, lastPointer.x + 12))}px`;
+    menu.style.top = `${Math.min(window.innerHeight - r.height - 12, Math.max(12, lastPointer.y + 12))}px`;
+  }
+  setTimeout(() => document.addEventListener("pointerdown", outsideMenu), 0);
+}
+let lastPointer = null;
+document.addEventListener("pointerdown", (e) => { lastPointer = { x: e.clientX, y: e.clientY }; }, true);
+document.addEventListener("contextmenu", (e) => { lastPointer = { x: e.clientX, y: e.clientY }; }, true);
+function outsideMenu(e) { if (!e.target.closest("#map-menu")) closeMapMenu(); }
+function closeMapMenu() {
+  document.getElementById("map-menu")?.remove();
+  document.removeEventListener("pointerdown", outsideMenu);
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMapMenu(); });
 
 // "Show me": your position on the map, from this phone only. Nothing is sent anywhere.
 let watchId = null;
@@ -632,13 +732,146 @@ function renderKindChips() {
   const box = $("#kind-chips");
   const ticked = new Set([...box.querySelectorAll("input:checked")].map((i) => i.value));
   box.innerHTML = "";
-  for (const k of Object.keys(KINDS).filter((k) => present.has(k))) {
+  const shown = Object.keys(KINDS).filter((k) => present.has(k)); // old aliases never reach here: the server folds them
+  for (const k of shown) {
     const label = document.createElement("label");
     label.className = "chip" + (ticked.has(k) ? " on" : "");
+    label.title = KINDS[k].desc; // hover help on desktop; phones use the "?" list
     label.innerHTML = `<input type="checkbox" value="${k}" ${ticked.has(k) ? "checked" : ""}><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}`;
-    label.querySelector("input").onchange = (e) => label.classList.toggle("on", e.target.checked);
+    label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); };
     box.appendChild(label);
   }
+  // The "?" next to Vibe lists what each shown kind means (works on tap, so phones get it too).
+  $("#vibe-tip").innerHTML = '<dl class="kind-help">' + shown.map((k) =>
+    `<dt><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}</dt><dd>${esc(KINDS[k].desc)}</dd>`).join("") + "</dl>";
+  renderSplit();
+}
+
+// ------------------------------------------------------------------ plan: vibe split
+// With 2 to SPLIT_MAX vibes ticked, a bar split between them sets how much of each kind to
+// aim for. Shares are whole percents. With more kinds than stops the shares still decide
+// which kinds get the stops.
+const split = { kinds: [], shares: {} };
+const PLURAL = (k, n) => {
+  const label = kindLabel(k);
+  const l = /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label; // keep "LGBTQ+"
+  if (n === 1) return l;
+  return { craft_beer: "craft beer spots", bar_grill: "bars & grills" }[k] || l + "s";
+};
+
+/** True for colours light enough to need ink text on top. */
+function isLight(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18;
+}
+
+function splitStops() { return Math.max(2, Math.min(10, Number($("#suggest-form").stops.value) || 4)); }
+const SPLIT_MAX = 6; // past this the bar gets too crowded on a phone
+const SPLIT_MIN = 10; // smallest share a kind can be dragged down to
+
+/** Whole stops per kind for the current split (largest remainder, as the planner does). */
+function splitCounts() {
+  const n = splitStops();
+  const raw = split.kinds.map((k) => ({ k, v: split.shares[k] / 100 * n }));
+  raw.forEach((r) => { r.c = Math.floor(r.v); });
+  let left = n - raw.reduce((a, r) => a + r.c, 0);
+  [...raw].sort((a, b) => (b.v - b.c) - (a.v - a.c)).forEach((r) => { if (left > 0) { r.c++; left--; } });
+  return raw;
+}
+
+function evenSplit(kinds) {
+  split.kinds = kinds;
+  split.shares = {};
+  const each = Math.floor(100 / kinds.length);
+  const extra = 100 - each * kinds.length; // spread any leftover percent, one each from the first kind
+  kinds.forEach((k, i) => { split.shares[k] = each + (i < extra ? 1 : 0); });
+}
+
+function renderSplit() {
+  const ticked = [...document.querySelectorAll("#kind-chips input:checked")].map((i) => i.value);
+  const wrap = $("#vibe-split"), note = $("#split-note");
+  const usable = ticked.length >= 2 && ticked.length <= SPLIT_MAX;
+  wrap.hidden = !usable;
+  note.hidden = ticked.length <= SPLIT_MAX;
+  note.textContent = `Tick up to ${SPLIT_MAX} kinds to set how much of each. With ${ticked.length}, the stops come from these in any mix.`;
+  if (!usable) { split.kinds = []; return; }
+  const same = ticked.length === split.kinds.length && ticked.every((k) => split.kinds.includes(k));
+  if (!same) evenSplit(ticked);
+  drawSplit();
+}
+
+function drawSplit() {
+  const bar = $("#split-bar");
+  bar.innerHTML = "";
+  const px = (pct) => pct / 100 * (bar.clientWidth || 320); // room for a segment's text, beside the handles
+  let acc = 0;
+  split.kinds.forEach((k, i) => {
+    const seg = document.createElement("div");
+    const pct = split.shares[k];
+    seg.className = "split-seg" + (isLight(kindColor(k)) ? " light" : "");
+    seg.style.width = pct + "%";
+    seg.style.background = kindColor(k);
+    seg.innerHTML = (px(pct) >= 66 ? `<b>${pct}%</b>` : "") + (px(pct) >= 96 ? `<span>${esc(kindLabel(k))}</span>` : "");
+    seg.title = `${kindLabel(k)} ${pct}%`;
+    bar.appendChild(seg);
+    acc += pct;
+    if (i < split.kinds.length - 1) {
+      const h = document.createElement("button");
+      h.type = "button";
+      h.className = "split-handle";
+      h.style.left = acc + "%";
+      h.setAttribute("aria-label", `Split between ${kindLabel(k)} and ${kindLabel(split.kinds[i + 1])}. Use arrow keys.`);
+      h.innerHTML = "<span aria-hidden=true>⋮</span>";
+      h.addEventListener("pointerdown", (e) => startSplitDrag(e, i));
+      h.addEventListener("keydown", (e) => {
+        const d = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        moveDivider(i, split.shares[split.kinds[i]] + d);
+        bar.querySelectorAll(".split-handle")[i].focus();
+      });
+      bar.appendChild(h);
+    }
+  });
+  $("#split-legend").innerHTML = split.kinds.map((k) =>
+    `<li><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))} <b>${split.shares[k]}%</b></li>`).join("");
+  $("#split-sum").innerHTML = `On a ${splitStops()}-bar crawl that's about <b>` +
+    splitCounts().filter((r) => r.c).map((r) => `${r.c} ${esc(PLURAL(r.k, r.c))}`).join(", ") + "</b>.";
+}
+
+/** Set the left kind of divider i to `left` percent, taking the difference from its right neighbour. */
+function moveDivider(i, left) {
+  const a = split.kinds[i], b = split.kinds[i + 1];
+  const pair = split.shares[a] + split.shares[b], min = SPLIT_MIN;
+  if (pair < 2 * min) return;
+  left = Math.max(min, Math.min(pair - min, Math.round(left)));
+  if (left === split.shares[a]) return;
+  split.shares[a] = left;
+  split.shares[b] = pair - left;
+  drawSplit();
+}
+
+function startSplitDrag(e, i) {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  e.preventDefault();
+  const bar = $("#split-bar");
+  const rect = bar.getBoundingClientRect();
+  const before = split.kinds.slice(0, i).reduce((a, k) => a + split.shares[k], 0);
+  bar.classList.add("dragging");
+  const move = (ev) => {
+    const x = (ev.clientX - rect.left) / rect.width * 100 - before;
+    moveDivider(i, Math.round(x / 5) * 5);
+  };
+  const up = () => {
+    bar.classList.remove("dragging");
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
 }
 
 /** Preferences shared by suggestions and swaps, read from the plan form. */
@@ -651,7 +884,9 @@ function planningPrefs() {
     start_time: f.start_time.value || "20:00",
     minutes_per_stop: defaultStay(),
     vibes: ticked.length ? ticked : null,
-    kinds: ticked.length && f.strict_kinds.checked ? ticked : null,
+    kinds: ticked.length ? ticked : null, // ticked kinds are the only ones suggested
+    vibe_shares: split.kinds.length && !$("#vibe-split").hidden
+      ? Object.fromEntries(split.kinds.map((k) => [k, split.shares[k] / 100])) : null,
   };
   if (f.date.value) prefs.date = f.date.value;
   return prefs;
@@ -734,6 +969,7 @@ function renderSuggestions() {
     const walk = sug.stops.reduce((sum, s) => sum + (s.walk_min_from_prev || 0), 0);
     card.innerHTML = `
       <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted">${sug.stops.length} bars · ~${Math.round(walk)} min walking</span></div>
+      ${sug.where ? `<p class="sug-where">${esc(sug.where)}</p>` : ""}
       <div class="sug-map"></div>
       <ol>${sug.stops.map((s) => `<li><b>${esc(s.bar.name)}</b> <span class="muted">${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}${s.walk_min_from_prev != null ? ` · 🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev))} min` : ""}</span></li>`).join("")}</ol>
       ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
@@ -825,7 +1061,25 @@ function openAreaPicker() {
       onView: loadAreaRoads,
     });
   }
-  areaMap.update({ frame, bars: state.bars, area: state.drawnArea, roads: [...areaRoads.values()] }, { refit: true });
+  const b = state.city.bbox;
+  const cityWidth = (b.east - b.west) * 111320 * Math.cos(((b.north + b.south) / 2) * Math.PI / 180);
+  areaMap.update({ frame, bars: state.bars, area: state.drawnArea, roads: areaRoadList(), maxView: cityWidth * 1.2 }, { refit: true });
+  const city = state.city;
+  $("#area-map").classList.add("cm-loading-city");
+  loadOverview(city).then((ov) => {
+    $("#area-map").classList.remove("cm-loading-city");
+    if (!ov || state.city !== city) return;
+    areaOverview = ov;
+    areaMap.update({ roads: areaRoadList(), water: ov.water, places: ov.places });
+  });
+}
+
+let areaOverview = null;
+/** The city's major roads plus any detailed streets loaded for the current view. */
+function areaRoadList() {
+  const all = new Map((areaOverview?.roads || []).map((r) => [r.id, r]));
+  for (const [id, r] of areaRoads) all.set(id, r);
+  return [...all.values()];
 }
 
 async function loadAreaRoads(box) {
@@ -836,7 +1090,7 @@ async function loadAreaRoads(box) {
     const before = areaRoads.size;
     for (const r of roads) areaRoads.set(r.id, r);
     if (areaRoads.size > 12000) { const keep = roads.map((r) => [r.id, r]); areaRoads.clear(); keep.forEach(([k, v]) => areaRoads.set(k, v)); }
-    if (areaRoads.size !== before) areaMap.update({ roads: [...areaRoads.values()] });
+    if (areaRoads.size !== before) areaMap.update({ roads: areaRoadList() });
   } catch (err) {
     console.warn("area streets failed", err);
   }
@@ -1025,6 +1279,7 @@ $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
   }));
   $("#area-clear").addEventListener("click", () => { state.drawnArea = null; setDrawMode(null); areaMap?.update({ area: null }); });
   // "?" tip buttons: tap or click to open, again or anywhere else to close.
+  $("#suggest-form").stops.addEventListener("input", () => renderSplit());
   document.querySelectorAll(".tip").forEach((tip) => {
     const text = document.getElementById(tip.getAttribute("aria-controls"));
     tip.addEventListener("click", (e) => { e.stopPropagation(); const open = text.hidden; text.hidden = !open; tip.setAttribute("aria-expanded", String(open)); });

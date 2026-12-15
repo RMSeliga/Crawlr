@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from crawlr import app as app_module  # noqa: E402
 from crawlr.models import Bar, BBox, City  # noqa: E402
 from crawlr.roads import NoRoads, RoadCache  # noqa: E402
+from crawlr.overview import NoOverview, OverviewCache  # noqa: E402
 from crawlr.routing import EstimateRouter  # noqa: E402
 from crawlr.store import Store  # noqa: E402
 
@@ -47,6 +48,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "router", EstimateRouter())
     monkeypatch.setattr(app_module, "_bars_cache", {})
     monkeypatch.setattr(app_module, "road_cache", RoadCache(tmp_path / "roads", NoRoads()))
+    monkeypatch.setattr(app_module, "overview_cache", OverviewCache(tmp_path / "overview", NoOverview()))
     app_module.sharing.JOIN_LIMITER.reset()  # forget wrong join codes from earlier tests
     return s
 

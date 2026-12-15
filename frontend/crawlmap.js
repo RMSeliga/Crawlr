@@ -50,17 +50,20 @@ const CrawlMap = (() => {
     return [[s - dLat, w - dLon], [n + dLat, e + dLon]];
   }
 
-  function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true } = {}) {
+  function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true,
+    onNearby = null, onEdgeDrop = null, onEdgeMenu = null } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
     const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
     const defs = el("defs", {}, svg);
     const marker = el("marker", { id: `cm-arrow-${Math.random().toString(36).slice(2, 8)}`, viewBox: "0 0 10 10", refX: 5, refY: 5, markerWidth: 3, markerHeight: 3, orient: "auto-start-reverse" }, defs);
     el("path", { d: "M 0 0 L 10 5 L 0 10 z", class: "cm-arrowhead" }, marker);
+    const gWater = el("g", { class: "cm-water-layer" }, svg);
     const gRoads = el("g", { class: "cm-roads" }, svg);
     const gBars = el("g", { class: "cm-bars" }, svg);
     const gArea = el("g", { class: "cm-area-layer" }, svg);
     const gRoute = el("g", { class: "cm-route-layer" }, svg);
+    const gPlaces = el("g", { class: "cm-places" }, svg);
     const gLabels = el("g", { class: "cm-labels" }, svg);
     const gMarks = el("g", { class: "cm-marks" }, svg);
     const controls = document.createElement("div");
@@ -74,7 +77,10 @@ const CrawlMap = (() => {
 
     // frame: {lat, lon, radius} to show when there are no stops (the area picker).
     // area: {type: "polygon", points} or {type: "circle", lat, lon, radius} drawn by the user.
-    let data = { stops: [], route: [], end: null, roads: [], legs: [], extras: [], me: null, highlight: null, bars: [], area: null, frame: null };
+    // water: polygon rings [[lat, lon], ...]; places: [{name, lat, lon}] (neighbourhood names);
+    // maxView: how far out (metres across) the map may zoom, e.g. the whole city.
+    let data = { stops: [], route: [], end: null, roads: [], legs: [], extras: [], me: null, highlight: null, bars: [], area: null, frame: null,
+      water: [], places: [], maxView: 0 };
     let mode = null; // null = pan; "shape" or "circle" = drawing
     let origin = null; // {lat, lon, kx}
     let fitBox = null; // [x, y, w, h] in map metres
@@ -91,11 +97,12 @@ const CrawlMap = (() => {
     };
     let viewTimer = null;
     function viewChanged() {
-      if (!onView || !view || !origin) return;
+      if ((!onView && !data.frame) || !view || !origin) return;
       clearTimeout(viewTimer);
       viewTimer = setTimeout(() => {
         const [n, w] = unproject(view[0], view[1]), [s, e] = unproject(view[0] + view[2], view[1] + view[3]);
-        onView({ south: s, west: w, north: n, east: e });
+        if (data.frame) { drawLabels(); sizeLabels(); } // picker: name the streets now in view
+        onView?.({ south: s, west: w, north: n, east: e });
       }, 350);
     }
 
@@ -106,6 +113,7 @@ const CrawlMap = (() => {
       // Keep text and pins the same size on screen at any zoom.
       const s = 1 / pxPerM();
       svg.style.setProperty("--cm-s", s);
+      svg.classList.toggle("cm-far", s > 7); // zoomed out past street level: lighter streets and dots
       viewChanged();
       gMarks.querySelectorAll("[data-at]").forEach((g) => g.setAttribute("transform", `translate(${g.dataset.at}) scale(${s})`));
       // Stop names: hide a name that would overlap another pin or name at this zoom.
@@ -123,11 +131,28 @@ const CrawlMap = (() => {
         name.style.display = hit ? "none" : "";
         if (!hit) boxes.push(box);
       });
+      sizeLabels();
+    }
+
+    /** Keep label text the same size on screen, hiding names that don't fit or overlap. */
+    function sizeLabels() {
+      const s = 1 / pxPerM();
       gLabels.querySelectorAll("text").forEach((t) => {
         t.setAttribute("font-size", (12 * s).toFixed(2));
         t.setAttribute("stroke-width", (3 * s).toFixed(2));
         const need = Number(t.dataset.len || 0) * 6.3 * s;
         t.style.display = need && Number(t.dataset.pathLen) < need ? "none" : "";
+      });
+      const placed = [];
+      gPlaces.querySelectorAll("text").forEach((t) => {
+        t.setAttribute("font-size", (10 * s).toFixed(2));
+        t.setAttribute("stroke-width", (3 * s).toFixed(2));
+        const x = Number(t.getAttribute("x")) / s, y = Number(t.getAttribute("y")) / s;
+        const half = Number(t.dataset.len) * 4.4 + 14; // wide margins: a few names read better than many
+        const box = [x - half, y - 22, x + half, y + 16];
+        const hit = placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
+        t.style.display = hit ? "none" : "";
+        if (!hit) placed.push(box);
       });
     }
 
@@ -146,7 +171,7 @@ const CrawlMap = (() => {
     function zoomAt(factor, cx = 0.5, cy = 0.5) {
       if (!view) return;
       let [x, y, w, h] = view;
-      const nw = Math.min(Math.max(w / factor, 60), (fitBox ? Math.max(fitBox[2], fitBox[3]) : w) * 4);
+      const nw = Math.min(Math.max(w / factor, 60), Math.max((fitBox ? Math.max(fitBox[2], fitBox[3]) : w) * 4, data.maxView || 0));
       const f = nw / w;
       x += (w - nw) * cx; y += (h - h * f) * cy;
       setView([x, y, nw, h * f]);
@@ -162,10 +187,62 @@ const CrawlMap = (() => {
       setView([cx - w / 2, cy - (w * aspect) / 2, w, w * aspect]);
     }
 
+    let lastNear = [];
+    /** Street names (and neighbourhood names when zoomed out) for what is in view. */
+    function drawLabels() {
+      gLabels.innerHTML = "";
+      gPlaces.innerHTML = "";
+      const near = lastNear;
+      // In the picker only roads crossing the current view compete for a label.
+      let inView = () => true;
+      if (data.frame && view) {
+        const [n, w] = unproject(view[0], view[1]), [s, e] = unproject(view[0] + view[2], view[1] + view[3]);
+        inView = (c) => c.some(([la, lo]) => la >= s && la <= n && lo >= w && lo <= e);
+        const far = 1 / pxPerM() > 7;
+        if (far) {
+          for (const p of data.places || []) {
+            if (!inView([[p.lat, p.lon]])) continue;
+            const [x, y] = project(p.lat, p.lon);
+            const t = el("text", { class: "cm-place", x: x.toFixed(1), y: y.toFixed(1), "text-anchor": "middle", "data-len": p.name.length }, gPlaces);
+            t.textContent = p.name;
+          }
+        }
+      }
+      // Street names: the streets you walk (along the route itself), plus big roads for orientation.
+      // Overture splits streets at every crossing, so same-named pieces are chained first.
+      const lengthOf = (c) => { let sum = 0; for (let i = 1; i < c.length; i++) { const [ax, ay] = project(...c[i - 1]), [bx, by] = project(...c[i]); sum += Math.hypot(bx - ax, by - ay); } return sum; };
+      const candidates = [];
+      const walked = new Map();
+      for (const leg of data.legs || []) for (const st of leg.steps || []) {
+        if (!st.street || (st.path || []).length < 2) continue;
+        const len = lengthOf(st.path);
+        if (!walked.has(st.street) || walked.get(st.street).len < len) walked.set(st.street, { coords: st.path, len });
+      }
+      for (const [name, w] of walked) candidates.push({ name, coords: w.coords, len: w.len, main: true });
+      const majors = {};
+      for (const r of near) if (r.name && MAJOR.has(r.cls) && !walked.has(r.name) && inView(r.coords)) (majors[r.name] ||= []).push(r.coords);
+      for (const [name, pieces] of Object.entries(majors)) {
+        let best = null;
+        for (const chain of chainLines(pieces)) { const len = lengthOf(chain); if (!best || len > best.len) best = { name, coords: chain, len, main: false }; }
+        if (best) candidates.push(best);
+      }
+      candidates.sort((a, b) => (b.main - a.main) || (b.len - a.len)).slice(0, data.frame && 1 / pxPerM() > 7 ? 5 : 14).forEach(({ name, coords, len, main }, i) => {
+        let c = coords;
+        const [ax] = project(...c[0]), [bx] = project(...c[c.length - 1]);
+        if (bx < ax) c = [...c].reverse(); // keep text upright
+        const id = `${marker.id}-l${i}`;
+        el("path", { id, d: pathD(c), fill: "none", stroke: "none" }, gLabels);
+        const t = el("text", { class: "cm-label" + (main ? " cm-label-main" : ""), dy: main ? "-0.75em" : "0.35em", "data-len": name.length, "data-path-len": len.toFixed(0) }, gLabels);
+        const tp = el("textPath", { href: `#${id}`, startOffset: "50%", "text-anchor": "middle" }, t);
+        tp.textContent = name;
+      });
+
+    }
+
     // ---- drawing -------------------------------------------------------------
     function draw() {
       const pts = [...data.stops.map((s) => [s.lat, s.lon]), ...(data.route || []), ...(data.end ? [[data.end.lat, data.end.lon]] : [])];
-      [gRoads, gBars, gArea, gRoute, gLabels, gMarks].forEach((g) => (g.innerHTML = ""));
+      [gWater, gRoads, gBars, gArea, gRoute, gLabels, gPlaces, gMarks].forEach((g) => (g.innerHTML = ""));
       note.textContent = "";
       const framed = !pts.length && data.frame;
       if (framed) pts.push(...bounds([[data.frame.lat, data.frame.lon]], data.frame.radius));
@@ -181,7 +258,9 @@ const CrawlMap = (() => {
       // Streets: one path per road class keeps the page light.
       const routeStreets = new Set((data.legs || []).flatMap((l) => (l.steps || []).map((st) => st.street)).filter(Boolean));
       const [[bs, bw], [bn, be]] = bounds(pts, 700);
-      const near = (data.roads || []).filter((r) => r.coords.some(([la, lo]) => la >= bs && la <= bn && lo >= bw && lo <= be));
+      // The area picker can zoom out over the whole city, so it keeps every road.
+      const near = data.frame ? (data.roads || []) : (data.roads || []).filter((r) => r.coords.some(([la, lo]) => la >= bs && la <= bn && lo >= bw && lo <= be));
+      if (data.water?.length) el("path", { d: data.water.map((ring) => pathD(ring) + "Z").join(""), class: "cm-water", "fill-rule": "evenodd" }, gWater);
       const byClass = {};
       for (const r of near) (byClass[r.cls] ||= []).push(r);
       for (const cls of ROAD_ORDER) {
@@ -217,35 +296,19 @@ const CrawlMap = (() => {
         el("path", { d: pathD([[last.lat, last.lon], [data.end.lat, data.end.lon]]), class: "cm-route cm-to-end" }, gRoute);
       }
       if (data.highlight?.length) el("path", { d: pathD(data.highlight), class: "cm-highlight" }, gRoute);
+      // Wide invisible lines over each walk between two stops: drag one onto a bar to add
+      // it there (press and hold first on a touch screen), or right-click / hold for a list.
+      if ((onEdgeDrop || onEdgeMenu) && data.stops.length > 1) {
+        for (let i = 0; i < data.stops.length - 1; i++) {
+          const a = data.stops[i], b = data.stops[i + 1];
+          const walked = (data.legs?.[i]?.steps || []).flatMap((st) => st.path || []);
+          const line = walked.length > 1 ? walked : [[a.lat, a.lon], [b.lat, b.lon]];
+          el("path", { d: pathD(line), class: "cm-edge-hit", "data-leg": i }, gRoute);
+        }
+      }
 
-      // Street names: the streets you walk (along the route itself), plus big roads for orientation.
-      // Overture splits streets at every crossing, so same-named pieces are chained first.
-      const lengthOf = (c) => { let sum = 0; for (let i = 1; i < c.length; i++) { const [ax, ay] = project(...c[i - 1]), [bx, by] = project(...c[i]); sum += Math.hypot(bx - ax, by - ay); } return sum; };
-      const candidates = [];
-      const walked = new Map();
-      for (const leg of data.legs || []) for (const st of leg.steps || []) {
-        if (!st.street || (st.path || []).length < 2) continue;
-        const len = lengthOf(st.path);
-        if (!walked.has(st.street) || walked.get(st.street).len < len) walked.set(st.street, { coords: st.path, len });
-      }
-      for (const [name, w] of walked) candidates.push({ name, coords: w.coords, len: w.len, main: true });
-      const majors = {};
-      for (const r of near) if (r.name && MAJOR.has(r.cls) && !walked.has(r.name)) (majors[r.name] ||= []).push(r.coords);
-      for (const [name, pieces] of Object.entries(majors)) {
-        let best = null;
-        for (const chain of chainLines(pieces)) { const len = lengthOf(chain); if (!best || len > best.len) best = { name, coords: chain, len, main: false }; }
-        if (best) candidates.push(best);
-      }
-      candidates.sort((a, b) => (b.main - a.main) || (b.len - a.len)).slice(0, 14).forEach(({ name, coords, len, main }, i) => {
-        let c = coords;
-        const [ax] = project(...c[0]), [bx] = project(...c[c.length - 1]);
-        if (bx < ax) c = [...c].reverse(); // keep text upright
-        const id = `${marker.id}-l${i}`;
-        el("path", { id, d: pathD(c), fill: "none", stroke: "none" }, gLabels);
-        const t = el("text", { class: "cm-label" + (main ? " cm-label-main" : ""), dy: main ? "-0.75em" : "0.35em", "data-len": name.length, "data-path-len": len.toFixed(0) }, gLabels);
-        const tp = el("textPath", { href: `#${id}`, startOffset: "50%", "text-anchor": "middle" }, t);
-        tp.textContent = name;
-      });
+      lastNear = near;
+      drawLabels();
 
       // Extras (swap candidates), stops, end flag, you-are-here.
       const mark = (lat, lon, cls, html, onClick, title) => {
@@ -259,6 +322,10 @@ const CrawlMap = (() => {
         }
         return g;
       };
+      (data.nearby || []).forEach((b, i) => {
+        const g = mark(b.lat, b.lon, "cm-nearby", `<circle r="7"/>`, onNearby && (() => onNearby(i)), b.name);
+        g.dataset.nearby = i;
+      });
       (data.extras || []).forEach((x, i) => mark(x.lat, x.lon, "cm-extra" + (x.top ? " cm-top" : ""),
         `<circle r="10"/><text dy="0.35em" text-anchor="middle">${i + 1}</text>`, onExtra && (() => onExtra(i)), x.name));
       if (data.end) mark(data.end.lat, data.end.lon, "cm-end", `<circle r="9"/><text dy="0.35em" text-anchor="middle">🏁</text><text class="cm-pin-name" x="14" dy="0.35em"></text>`, null, data.end.name)
@@ -328,12 +395,72 @@ const CrawlMap = (() => {
       if (area && onDraw) onDraw(area);
     }
 
+    // ---- dragging a walk onto a bar ---------------------------------------------
+    let edge = null; // {leg, id, x, y, armed, moved, touch, target, timer}
+    function nearbyAt(ev) {
+      const [x, y] = toMap(ev);
+      let best = null, bestD = 28 / pxPerM(); // within 28 px on screen
+      (data.nearby || []).forEach((b, i) => {
+        const [bx, by] = project(b.lat, b.lon);
+        const d = Math.hypot(bx - x, by - y);
+        if (d < bestD) { best = i; bestD = d; }
+      });
+      return best;
+    }
+    function rubber(ev) {
+      gRoute.querySelector(".cm-rubber")?.remove();
+      if (!ev) return;
+      const a = data.stops[edge.leg], b = data.stops[edge.leg + 1];
+      const [x, y] = toMap(ev);
+      const [pa, pb] = [project(a.lat, a.lon), project(b.lat, b.lon)];
+      el("path", { d: `M${pa[0]} ${pa[1]}L${x} ${y}L${pb[0]} ${pb[1]}`, class: "cm-rubber" }, gRoute);
+    }
+    function setTarget(i) {
+      if (edge.target === i) return;
+      gMarks.querySelector(".cm-target")?.classList.remove("cm-target");
+      edge.target = i;
+      if (i != null) gMarks.querySelector(`[data-nearby="${i}"]`)?.classList.add("cm-target");
+      container.classList.toggle("cm-has-target", i != null);
+    }
+    function endEdge(ev, cancelled = false) {
+      const e = edge;
+      clearTimeout(e.timer);
+      edge = null;
+      rubber(null);
+      gMarks.querySelector(".cm-target")?.classList.remove("cm-target");
+      container.classList.remove("cm-edge-dragging", "cm-has-target");
+      if (cancelled || !e.armed) return;
+      if (e.target != null && onEdgeDrop) onEdgeDrop(e.leg, e.target);
+      else if (!e.moved && onEdgeMenu) onEdgeMenu(e.leg, ev.clientX, ev.clientY); // a tap or hold without dragging: the list
+    }
+
     // ---- pan & zoom ------------------------------------------------------------
     const pointers = new Map();
     if (interactive) {
     let pinch = null, drag = null, lastTap = 0;
+    svg.addEventListener("contextmenu", (ev) => {
+      const hit = ev.target.closest("[data-leg]");
+      if (!hit && !edge) return;
+      ev.preventDefault(); // our own menu instead of the browser's
+      if (hit && !edge && onEdgeMenu) onEdgeMenu(Number(hit.dataset.leg), ev.clientX, ev.clientY);
+    });
     svg.addEventListener("pointerdown", (ev) => {
-      if (ev.target.closest("[role=button]")) return;
+      if (ev.target.closest("[role=button]") || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+      const hit = !mode && ev.target.closest("[data-leg]");
+      if (hit && !edge && !pointers.size && ev.button === 0) {
+        const touch = ev.pointerType !== "mouse";
+        edge = { leg: Number(hit.dataset.leg), id: ev.pointerId, x: ev.clientX, y: ev.clientY, armed: !touch, moved: false, touch, target: null };
+        if (!touch) { svg.setPointerCapture(ev.pointerId); ev.preventDefault(); return; }
+        // Touch: a press and hold grabs the walk; moving sooner pans the map as usual.
+        edge.timer = setTimeout(() => {
+          if (!edge) return;
+          edge.armed = true;
+          drag = null;
+          container.classList.add("cm-edge-dragging");
+          navigator.vibrate?.(15);
+          rubber({ clientX: edge.x, clientY: edge.y });
+        }, 450);
+      }
       svg.setPointerCapture(ev.pointerId);
       if (mode && view) {
         if (!sketch && !pointers.size) startSketch(ev);
@@ -353,6 +480,17 @@ const CrawlMap = (() => {
       }
     });
     svg.addEventListener("pointermove", (ev) => {
+      if (edge && ev.pointerId === edge.id) {
+        const far = Math.hypot(ev.clientX - edge.x, ev.clientY - edge.y) > 6;
+        if (!edge.armed) {
+          if (edge.touch && Math.hypot(ev.clientX - edge.x, ev.clientY - edge.y) > 10) { clearTimeout(edge.timer); edge = null; }
+          // (falls through to panning below)
+        } else {
+          if (far) edge.moved = true;
+          if (edge.moved) { container.classList.add("cm-edge-dragging"); rubber(ev); setTarget(nearbyAt(ev)); }
+          return;
+        }
+      }
       if (!pointers.has(ev.pointerId) || !view) return;
       if (sketch) { moveSketch(ev); return; }
       pointers.set(ev.pointerId, [ev.clientX, ev.clientY]);
@@ -367,7 +505,7 @@ const CrawlMap = (() => {
         setView([drag.view[0] - (ev.clientX - drag.x) * k, drag.view[1] - (ev.clientY - drag.y) * k, drag.view[2], drag.view[3]]);
       }
     });
-    const up = (ev) => { if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
+    const up = (ev) => { if (edge && ev.pointerId === edge.id) endEdge(ev, ev.type === "pointercancel"); if (sketch && pointers.size === 1) endSketch(); pointers.delete(ev.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) drag = null; };
     svg.addEventListener("pointerup", up);
     svg.addEventListener("pointercancel", up);
     svg.addEventListener("wheel", (ev) => {
