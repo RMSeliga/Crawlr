@@ -17,7 +17,8 @@
     <a class="brand" href="#" aria-label="Crawlr home"><img src="/static/mark.svg" alt="">crawlr</a>
     <nav class="topnav" aria-label="Sections">
       <a href="#plan" data-screen="plan">Plan</a>
-      <a href="#crawl" data-screen="crawl" id="nav-crawl" hidden>Your crawl</a>
+      <a href="#build" data-screen="build">Build</a>
+      <a href="#crawl" data-screen="crawl" id="nav-crawl" hidden><span class="wide-only">Your </span>crawl</a>
     </nav>
   </header>
   <div id="status" class="status" hidden></div>
@@ -28,6 +29,7 @@
       <h1 id="home-title">Bar crawls, planned in a minute.</h1>
       <p class="lede">Pick an area and a vibe. Get bars a short walk apart, with the route drawn for you.</p>
       <a class="button primary big" href="#plan" id="home-plan">Plan a crawl</a>
+      <a class="button big build-entry" href="#build" id="home-build">Build your own<span>Already know your bars? Search and add them.</span></a>
 
       <form id="join-form" class="join box" autocomplete="off">
         <h2>Join a crawl</h2>
@@ -111,20 +113,20 @@
           <p id="end-address-found" class="muted" hidden></p>
         </details>
 
-        <fieldset>
+        <fieldset class="share-settings">
           <legend>Who decides changes?</legend>
           <label class="check"><input type="radio" name="voting_mode" value="suggestion" checked> Me: friends' votes are advice</label>
           <label class="check"><input type="radio" name="voting_mode" value="democratic"> The group: majority vote wins</label>
         </fieldset>
 
-        <fieldset class="payments-set">
+        <fieldset class="payments-set share-settings">
           <legend>Payments</legend>
           <label class="check"><input name="rounds_on" type="checkbox" checked> Take turns buying rounds</label>
           <p class="muted small hint">When the crawl starts, everyone who's in gets a round to buy, spread over the stops.</p>
           <label class="check"><input name="expenses_on" type="checkbox"> Track who paid for what</label>
           <p class="muted small hint">Log each tab during the crawl, e.g. "Bob paid 23 for 3 beers for Bob, Tim and Doug". At the end you see who owes whom, in as few payments as possible.</p>
-          <p id="both-note" class="muted small hint" hidden>With both on, the buyer can add what each round cost, so pricier rounds even out in the settle-up.</p>
-          <label id="currency-label" class="inline-label" hidden>Currency
+          <p class="muted small hint both-note" hidden>With both on, the buyer can add what each round cost, so pricier rounds even out in the settle-up.</p>
+          <label class="inline-label currency-label" hidden>Currency
             <select name="currency">
               <option>$</option><option>€</option><option>£</option><option>CHF</option><option>kr</option><option>¥</option><option>zł</option>
             </select>
@@ -142,11 +144,39 @@
       <div id="suggestions" aria-live="polite"></div>
     </section>
 
+    <!-- BUILD YOUR OWN: search bars by name, add them one by one ------------------ -->
+    <section class="screen build" id="screen-build" hidden aria-labelledby="build-title">
+      <h1 id="build-title">Build your own</h1>
+      <p class="muted">Search for the bars you want and add them one at a time. Put them in order after, or tap <b>Shortest walk</b>.</p>
+      <form id="build-form" class="prefs" autocomplete="off">
+        <label>City <input name="city" type="search" placeholder="e.g. Toronto" enterkeyhint="search"></label>
+        <label>Find a bar
+          <input name="q" id="build-search" type="search" placeholder="Bar name, e.g. Bar Raval" enterkeyhint="done"
+                 autocorrect="off" spellcheck="false" aria-controls="build-results">
+        </label>
+        <ul id="build-results" class="results build-results" aria-live="polite"></ul>
+
+        <section class="picked" aria-labelledby="picked-title">
+          <div class="row picked-head">
+            <h3 class="grow" id="picked-title">Your bars</h3>
+            <button type="button" id="build-order" class="ghost small" hidden>Shortest walk</button>
+          </div>
+          <ol id="build-stops" class="stops"></ol>
+          <p id="build-empty" class="muted">No bars yet. Search above and tap <b>+ Add</b>.</p>
+          <p id="build-total" class="muted small" hidden></p>
+        </section>
+
+        <label>Start time <input name="start_time" type="time" value="20:00"></label>
+        <div id="build-settings"></div>
+        <button type="submit" class="primary" id="build-go" disabled>Show the crawl</button>
+      </form>
+    </section>
+
     <!-- YOUR CRAWL: map, directions, edit --------------------------------------- -->
     <section class="screen crawl" id="screen-crawl" hidden aria-label="Your crawl">
       <div id="no-crawl" class="empty-crawl">
-        <p>You don't have a crawl yet. Plan one and pick the option you like.</p>
-        <a class="button primary" href="#plan">Plan a crawl</a>
+        <p>You don't have a crawl yet. Plan one and pick the option you like, or build your own from bars you know.</p>
+        <div class="row wrap center"><a class="button primary" href="#plan">Plan a crawl</a><a class="button" href="#build">Build your own</a></div>
       </div>
       <div id="crawl-view" class="crawl-view" hidden>
         <div class="crawl-map-wrap">

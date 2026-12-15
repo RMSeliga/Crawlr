@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, live, overview, payments, planner, roads, sharing, transit
+from . import config, live, overview, payments, planner, roads, search, sharing, transit
 from .geo import bbox_area_km2
 from .geocode import GeocodeError, search_address, search_cities
 from .models import Bar, BBox, City, Crawl, Place, Prefs, Road, Route, Stop, Suggestion, SwapOption
@@ -141,6 +141,24 @@ def city_bars(city_id: str, q: Optional[str] = None, kind: Optional[str] = None)
         ql = q.lower()
         bars = [b for b in bars if ql in b.name.lower() or ql in (b.address or "").lower()]
     return bars
+
+
+class BarHit(BaseModel):
+    bar: Bar
+    distance_m: Optional[float] = None  # from lat/lon when they were given
+
+
+@app.get("/api/cities/{city_id}/bars/search", response_model=list[BarHit])
+def search_city_bars(city_id: str, q: str, lat: Optional[float] = None, lon: Optional[float] = None,
+                     limit: int = 20, exclude: str = ""):
+    """Bars whose name matches q, best match first (see search.py). With lat/lon, equally
+    good matches come nearest first. exclude is a comma-separated list of bar ids to skip
+    (the ones already in the crawl)."""
+    city = _city_or_404(city_id)
+    near = (lat, lon) if lat is not None and lon is not None else None
+    hits = search.search_bars(_bars(city), q, near=near, limit=max(1, min(limit, 50)),
+                              exclude=[i for i in exclude.split(",") if i])
+    return [BarHit(bar=b, distance_m=None if d is None else round(d)) for b, _, d in hits]
 
 
 @app.get("/api/cities/{city_id}/clusters")

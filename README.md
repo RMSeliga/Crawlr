@@ -1,12 +1,19 @@
 # Crawlr
 
-Plan a bar crawl in any city, mostly from a phone. The home page has two choices:
+Plan a bar crawl in any city, mostly from a phone. The home page has three choices:
 
 * **Plan a crawl**: type the city, pick where (a neighbourhood or address, a start
   address, near you, or anywhere central), the number of bars, the max walk between
   them, a vibe, optionally where to end (near a subway station or an address), and
   who decides when friends want changes. Crawlr suggests up to three crawls where
   every walk is at most X minutes.
+* **Build your own**: for when you already know the bars. Search for each one by
+  name (accents, punctuation and small typos are forgiven, and "the" is optional),
+  add them one at a time with no stop count up front, reorder them with the arrows
+  or **Shortest walk** (keeps your first bar, reorders the rest for the least
+  walking), then **Show the crawl**. It gets the same map, directions, sharing and
+  payments as a planned crawl. With nothing typed, the bars closest to your last
+  pick are offered. API: `GET /api/cities/{id}/bars/search?q=&lat=&lon=`.
 * **Join a crawl**: type the 8-letter code a friend gave you (e.g. `TJFA-3434`),
   for people who didn't get the link.
 
