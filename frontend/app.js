@@ -724,12 +724,127 @@ function renderKindChips() {
     label.className = "chip" + (ticked.has(k) ? " on" : "");
     label.title = KINDS[k].desc; // hover help on desktop; phones use the "?" list
     label.innerHTML = `<input type="checkbox" value="${k}" ${ticked.has(k) ? "checked" : ""}><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}`;
-    label.querySelector("input").onchange = (e) => label.classList.toggle("on", e.target.checked);
+    label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); };
     box.appendChild(label);
   }
   // The "?" next to Vibe lists what each shown kind means (works on tap, so phones get it too).
   $("#vibe-tip").innerHTML = '<dl class="kind-help">' + shown.map((k) =>
     `<dt><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}</dt><dd>${esc(KINDS[k].desc)}</dd>`).join("") + "</dl>";
+  renderSplit();
+}
+
+// ------------------------------------------------------------------ plan: vibe split
+// With 2+ vibes ticked (and no more than the crawl has stops), a bar split between them
+// sets roughly how many stops of each kind to aim for. Shares are whole percents.
+const split = { kinds: [], shares: {} };
+const PLURAL = (k, n) => {
+  const l = kindLabel(k).toLowerCase();
+  if (n === 1) return l;
+  return { craft_beer: "craft beer spots", bar_grill: "bars & grills", lgbtq_bar: "LGBTQ+ bars" }[k] || l + "s";
+};
+
+function splitStops() { return Math.max(2, Math.min(10, Number($("#suggest-form").stops.value) || 4)); }
+function splitMin() { return Math.ceil(100 / splitStops()); } // each kind keeps at least one stop
+
+/** Whole stops per kind for the current split (largest remainder, as the planner does). */
+function splitCounts() {
+  const n = splitStops();
+  const raw = split.kinds.map((k) => ({ k, v: split.shares[k] / 100 * n }));
+  raw.forEach((r) => { r.c = Math.floor(r.v); });
+  let left = n - raw.reduce((a, r) => a + r.c, 0);
+  [...raw].sort((a, b) => (b.v - b.c) - (a.v - a.c)).forEach((r) => { if (left > 0) { r.c++; left--; } });
+  return raw;
+}
+
+function evenSplit(kinds) {
+  split.kinds = kinds;
+  split.shares = {};
+  const each = Math.floor(100 / kinds.length);
+  kinds.forEach((k) => { split.shares[k] = each; });
+  split.shares[kinds[0]] += 100 - each * kinds.length; // any odd percent goes to the first kind
+}
+
+function renderSplit() {
+  const ticked = [...document.querySelectorAll("#kind-chips input:checked")].map((i) => i.value);
+  const wrap = $("#vibe-split"), note = $("#split-note");
+  const usable = ticked.length >= 2 && ticked.length <= splitStops();
+  wrap.hidden = !usable;
+  note.hidden = ticked.length <= splitStops();
+  note.textContent = "More kinds than stops: you'll get a mix of these.";
+  if (!usable) { split.kinds = []; return; }
+  const same = ticked.length === split.kinds.length && ticked.every((k) => split.kinds.includes(k));
+  if (!same || split.kinds.some((k) => split.shares[k] < splitMin())) evenSplit(ticked);
+  drawSplit();
+}
+
+function drawSplit() {
+  const bar = $("#split-bar");
+  bar.innerHTML = "";
+  let acc = 0;
+  split.kinds.forEach((k, i) => {
+    const seg = document.createElement("div");
+    const pct = split.shares[k];
+    seg.className = "split-seg" + (k === "craft_beer" ? " light" : "");
+    seg.style.width = pct + "%";
+    seg.style.background = kindColor(k);
+    seg.innerHTML = `<b>${pct}%</b>${pct >= 22 ? `<span>${esc(kindLabel(k))}</span>` : ""}`;
+    seg.title = kindLabel(k);
+    bar.appendChild(seg);
+    acc += pct;
+    if (i < split.kinds.length - 1) {
+      const h = document.createElement("button");
+      h.type = "button";
+      h.className = "split-handle";
+      h.style.left = acc + "%";
+      h.setAttribute("aria-label", `Split between ${kindLabel(k)} and ${kindLabel(split.kinds[i + 1])}. Use arrow keys.`);
+      h.innerHTML = "<span aria-hidden=true>⋮</span>";
+      h.addEventListener("pointerdown", (e) => startSplitDrag(e, i));
+      h.addEventListener("keydown", (e) => {
+        const d = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        moveDivider(i, split.shares[split.kinds[i]] + d);
+        bar.querySelectorAll(".split-handle")[i].focus();
+      });
+      bar.appendChild(h);
+    }
+  });
+  $("#split-sum").innerHTML = `On a ${splitStops()}-bar crawl that's about <b>` +
+    splitCounts().filter((r) => r.c).map((r) => `${r.c} ${esc(PLURAL(r.k, r.c))}`).join(", ") + "</b>.";
+}
+
+/** Set the left kind of divider i to `left` percent, taking the difference from its right neighbour. */
+function moveDivider(i, left) {
+  const a = split.kinds[i], b = split.kinds[i + 1];
+  const pair = split.shares[a] + split.shares[b], min = splitMin();
+  if (pair < 2 * min) return;
+  left = Math.max(min, Math.min(pair - min, Math.round(left)));
+  if (left === split.shares[a]) return;
+  split.shares[a] = left;
+  split.shares[b] = pair - left;
+  drawSplit();
+}
+
+function startSplitDrag(e, i) {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  e.preventDefault();
+  const bar = $("#split-bar");
+  const rect = bar.getBoundingClientRect();
+  const before = split.kinds.slice(0, i).reduce((a, k) => a + split.shares[k], 0);
+  bar.classList.add("dragging");
+  const move = (ev) => {
+    const x = (ev.clientX - rect.left) / rect.width * 100 - before;
+    moveDivider(i, Math.round(x / 5) * 5);
+  };
+  const up = () => {
+    bar.classList.remove("dragging");
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
 }
 
 /** Preferences shared by suggestions and swaps, read from the plan form. */
@@ -743,6 +858,8 @@ function planningPrefs() {
     minutes_per_stop: defaultStay(),
     vibes: ticked.length ? ticked : null,
     kinds: ticked.length && f.strict_kinds.checked ? ticked : null,
+    vibe_shares: split.kinds.length && !$("#vibe-split").hidden
+      ? Object.fromEntries(split.kinds.map((k) => [k, split.shares[k] / 100])) : null,
   };
   if (f.date.value) prefs.date = f.date.value;
   return prefs;
@@ -1116,6 +1233,7 @@ $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
   }));
   $("#area-clear").addEventListener("click", () => { state.drawnArea = null; setDrawMode(null); areaMap?.update({ area: null }); });
   // "?" tip buttons: tap or click to open, again or anywhere else to close.
+  $("#suggest-form").stops.addEventListener("input", () => renderSplit());
   document.querySelectorAll(".tip").forEach((tip) => {
     const text = document.getElementById(tip.getAttribute("aria-controls"));
     tip.addEventListener("click", (e) => { e.stopPropagation(); const open = text.hidden; text.hidden = !open; tip.setAttribute("aria-expanded", String(open)); });

@@ -38,6 +38,7 @@ REORDER_TOP = 12  # ...for this many of the best candidates
 
 W_VIBE, W_CONF = 0.7, 0.3
 W_WALK, W_BACKTRACK, W_UNKNOWN_HOURS = 0.15, 0.10, 0.05
+W_MIX = 0.30  # per share of stops missing from the chosen vibe split
 W_FROM_START = 0.15  # per (walk to first bar / max walk)
 UNKNOWN_CONFIDENCE = 0.7
 
@@ -50,6 +51,16 @@ KIND_FAMILIES = [
 
 
 # --------------------------------------------------------------------------- helpers
+def target_counts(shares: dict[str, float], stops: int) -> dict[str, int]:
+    """Whole stops per kind for a vibe split (largest remainder), e.g. 50/25/25 of 4 -> 2/1/1."""
+    raw = {k: share * stops for k, share in shares.items()}
+    counts = {k: int(v) for k, v in raw.items()}
+    left = stops - sum(counts.values())
+    for k in sorted(raw, key=lambda k: raw[k] - counts[k], reverse=True)[:left]:
+        counts[k] += 1
+    return counts
+
+
 def _grid_index(bars: list[Bar], cell_m: float) -> tuple[dict, float, float]:
     """Bucket bars into a lat/lon grid whose cells are about cell_m wide."""
     if not bars:
@@ -190,6 +201,7 @@ class _Ctx:
         self.ends = ends
         self.weekday = _weekday(prefs)
         self.score = [bar_score(b, prefs) for b in pool]
+        self.target = target_counts(prefs.vibe_shares, prefs.stops) if prefs.vibe_shares else None
         self.has_hours = [bool(b.opening_hours) for b in pool]
         self.end_walk = [_nearest_end(b, ends)[1] if ends else 0.0 for b in pool]
         self.start_walk = (
@@ -206,6 +218,15 @@ class _Ctx:
         if not self.has_hours[i]:
             return None
         return open_status(self.pool[i].opening_hours, self.weekday, arrive, leave)
+
+    def shortfall(self, order: list[int]) -> int:
+        """Stops missing from the chosen vibe split, e.g. 1 when 2 pubs were wanted and 1 is in."""
+        if not self.target:
+            return 0
+        have: dict[str, int] = {}
+        for i in order:
+            have[self.pool[i].kind] = have.get(self.pool[i].kind, 0) + 1
+        return sum(max(0, want - have.get(k, 0)) for k, want in self.target.items())
 
     def evaluate(self, order: list[int]) -> Optional[tuple[float, list[float]]]:
         """Score a full crawl in this order, or None when it breaks a hard limit."""
@@ -234,6 +255,7 @@ class _Ctx:
         unknown_share = unknown / n if any(self.has_hours) else 0.0
         score = (
             mean_score
+            - W_MIX * self.shortfall(order) / n
             - W_WALK * mean_walk / p.max_walk_min
             - W_BACKTRACK * (backtracks / max(1, n - 2))
             - W_UNKNOWN_HOURS * unknown_share
@@ -299,9 +321,14 @@ def suggest_crawls(
     starts = starts[:MAX_STARTS]
 
     def grow_rank(path: list[int], walk: float) -> float:
-        # Partial score: bar fit and a little walk.
+        # Partial score: bar fit, a little walk, and a nudge towards the chosen vibe split.
         j = path[-1]
-        return ctx.score[j] - W_WALK * walk / prefs.max_walk_min
+        rank = ctx.score[j] - W_WALK * walk / prefs.max_walk_min
+        if ctx.target:
+            kind = pool[j].kind
+            if sum(pool[i].kind == kind for i in path[:-1]) < ctx.target.get(kind, 0):
+                rank += W_MIX
+        return rank
 
     candidates: dict[frozenset, tuple[float, list[int], list[float]]] = {}
     for s in starts:
@@ -355,7 +382,9 @@ def _to_suggestion(ctx: _Ctx, order: list[int], walks: list[float], score: float
     total = sum(walks)
     kinds = sorted({pool[i].kind for i in order})
     reasons = [f"{n} bars, longest walk about {math.ceil(max(walks))} min (your limit: {p.max_walk_min:g})"]
-    if p.vibes:
+    if ctx.target:
+        reasons.append(f"{n - ctx.shortfall(order)} of {n} stops follow your vibe split")
+    elif p.vibes:
         hits = sum(pool[i].kind in p.vibes for i in order)
         reasons.append(f"{hits} of {n} match your vibe")
     reasons.append(f"About {math.ceil(total)} min of walking in total")
