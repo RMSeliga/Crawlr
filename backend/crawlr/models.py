@@ -3,10 +3,9 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-# Older kinds folded into one, so bars cached or saved before the merge still match.
-KIND_ALIASES = {"beer_bar": "craft_beer", "brewery": "craft_beer"}
+from .kinds import normalize_kind, refine_kind
 
 
 class Bar(BaseModel):
@@ -14,17 +13,18 @@ class Bar(BaseModel):
     name: str
     lat: float
     lon: float
-    kind: str = "bar"  # bar, pub, cocktail_bar, wine_bar, sports_bar, nightclub, craft_beer, ...
+    kind: str = "bar"  # bar, pub, cocktail_bar, wine_bar, sports_bar, nightclub, craft_beer, bar_grill, ... ("bar" = Local bar)
     address: Optional[str] = None
     website: Optional[str] = None
     opening_hours: Optional[str] = None
     source: str = ""
     confidence: Optional[float] = None
 
-    @field_validator("kind")
-    @classmethod
-    def _fold_kind(cls, v: str) -> str:
-        return KIND_ALIASES.get(v, v)
+    @model_validator(mode="after")
+    def _refine_kind(self) -> "Bar":
+        # Runs on every load, so bars cached before a kind change are sorted too.
+        self.kind = refine_kind(self.kind, self.name)
+        return self
 
 
 class BBox(BaseModel):
@@ -89,7 +89,7 @@ class Prefs(BaseModel):
     @field_validator("kinds", "vibes")
     @classmethod
     def _fold_kinds(cls, v: Optional[list[str]]) -> Optional[list[str]]:
-        return None if v is None else list(dict.fromkeys(KIND_ALIASES.get(k, k) for k in v))
+        return None if v is None else list(dict.fromkeys(normalize_kind(k) for k in v))
     start_time: str = "20:00"
     date: Optional[str] = None  # "YYYY-MM-DD" of the crawl, for opening hours; None = today
     minutes_per_stop: int = Field(30, ge=10, le=240)
