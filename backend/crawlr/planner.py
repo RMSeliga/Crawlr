@@ -12,8 +12,7 @@ the builder replaces them with real routed times once a crawl is opened.
 
 Scoring (all 0-1; weights are first guesses to tune on real data):
   bar score   = 0.7 x vibe match + 0.3 x data confidence     (unknown = neutral)
-  route score = mean bar score + 0.10 x (mix of kinds, or sameness, per the variety pref)
-                - 0.15 x mean walk / max walk - 0.10 x backtracking
+  route score = mean bar score - 0.15 x mean walk / max walk - 0.10 x backtracking
                 - 0.05 x share of bars with unknown hours - start/end distance terms
 The walk term is deliberately small: inside the max walk, a better-matching bar
 should beat a closer one.
@@ -26,7 +25,7 @@ from collections import defaultdict
 from datetime import date as _date
 from typing import Iterable, Optional
 
-from .geo import estimate_walk_min, format_hhmm, haversine_m, parse_hhmm
+from .geo import estimate_walk_min, format_hhmm, haversine_m, in_polygon, parse_hhmm
 from .hours import open_status
 from .models import Bar, EndLeg, Place, Prefs, Stop, Suggestion, SwapOption
 from . import config
@@ -38,13 +37,13 @@ MAX_REORDER_STOPS = 7  # try every order of the chosen bars up to this many stop
 REORDER_TOP = 12  # ...for this many of the best candidates
 
 W_VIBE, W_CONF = 0.7, 0.3
-W_VARIETY, W_WALK, W_BACKTRACK, W_UNKNOWN_HOURS = 0.10, 0.15, 0.10, 0.05
+W_WALK, W_BACKTRACK, W_UNKNOWN_HOURS = 0.15, 0.10, 0.05
 W_FROM_START = 0.15  # per (walk to first bar / max walk)
 UNKNOWN_CONFIDENCE = 0.7
 
 # Kinds that feel alike, for "swap for something similar".
 KIND_FAMILIES = [
-    {"pub", "beer_bar", "brewery", "sports_bar", "dive_bar", "bar"},
+    {"pub", "craft_beer", "sports_bar", "dive_bar", "bar"},
     {"cocktail_bar", "lounge", "wine_bar"},
     {"nightclub", "lgbtq_bar"},
 ]
@@ -107,7 +106,9 @@ def _filter(bars: list[Bar], prefs: Prefs) -> list[Bar]:
     if prefs.exclude:
         out = set(prefs.exclude) - must
         bars = [b for b in bars if b.id not in out]
-    if prefs.area_lat is not None and prefs.area_lon is not None:
+    if prefs.area_polygon:
+        bars = [b for b in bars if b.id in must or in_polygon(b.lat, b.lon, prefs.area_polygon)]
+    elif prefs.area_lat is not None and prefs.area_lon is not None:
         r = prefs.area_radius_m
         bars = [b for b in bars if b.id in must or haversine_m(prefs.area_lat, prefs.area_lon, b.lat, b.lon) <= r]
     return bars
@@ -224,8 +225,6 @@ class _Ctx:
             unknown += ok is None
         n = len(order)
         mean_score = sum(self.score[i] for i in order) / n
-        kinds = len({self.pool[i].kind for i in order})
-        mix = (kinds - 1) / (n - 1) if n > 1 else 0.0
         mean_walk = sum(walks) / len(walks) if walks else 0.0
         backtracks = 0
         for k in range(2, n):  # a hop that lands closer to an earlier stop than to the one just left
@@ -235,7 +234,6 @@ class _Ctx:
         unknown_share = unknown / n if any(self.has_hours) else 0.0
         score = (
             mean_score
-            + W_VARIETY * (p.variety * mix + (1 - p.variety) * (1 - mix))
             - W_WALK * mean_walk / p.max_walk_min
             - W_BACKTRACK * (backtracks / max(1, n - 2))
             - W_UNKNOWN_HOURS * unknown_share
@@ -301,11 +299,9 @@ def suggest_crawls(
     starts = starts[:MAX_STARTS]
 
     def grow_rank(path: list[int], walk: float) -> float:
-        # Partial score: bar fit, a little walk, and the mix-or-match preference.
+        # Partial score: bar fit and a little walk.
         j = path[-1]
-        new_kind = pool[j].kind not in {pool[i].kind for i in path[:-1]}
-        mix = prefs.variety if new_kind else 1 - prefs.variety
-        return ctx.score[j] - W_WALK * walk / prefs.max_walk_min + W_VARIETY * mix
+        return ctx.score[j] - W_WALK * walk / prefs.max_walk_min
 
     candidates: dict[frozenset, tuple[float, list[int], list[float]]] = {}
     for s in starts:
@@ -364,7 +360,9 @@ def _to_suggestion(ctx: _Ctx, order: list[int], walks: list[float], score: float
         reasons.append(f"{hits} of {n} match your vibe")
     reasons.append(f"About {math.ceil(total)} min of walking in total")
     reasons.append("Mix of " + ", ".join(k.replace("_", " ") for k in kinds))
-    if p.area_lat is not None and p.area_lon is not None:
+    if p.area_polygon:
+        reasons.append("All bars inside the area you drew")
+    elif p.area_lat is not None and p.area_lon is not None:
         reasons.append(f"All bars within {p.area_radius_m / 1000:g} km of your chosen area")
     if ctx.start_walk is not None:
         reasons.append(f"First bar is about {math.ceil(ctx.start_walk[order[0]])} min from your starting point")
