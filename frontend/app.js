@@ -108,7 +108,7 @@ function drawBars() {
   barLayer.clearLayers();
   for (const bar of state.bars) {
     L.circleMarker([bar.lat, bar.lon], {
-      renderer: canvas, radius: 5, weight: 1, color: "#fff", fillColor: kindColor(bar.kind), fillOpacity: 0.85,
+      renderer: canvas, radius: 5, weight: 1, color: "#111", fillColor: kindColor(bar.kind), fillOpacity: 0.85,
     }).bindPopup(() => barPopup(bar)).addTo(barLayer);
   }
 }
@@ -133,11 +133,11 @@ function drawCrawl() {
   if (end && stops.length) {
     const last = stops[stops.length - 1].bar;
     L.marker([end.lat, end.lon], { icon: endIcon() }).bindPopup(esc(end.name)).addTo(crawlLayer);
-    L.polyline([[last.lat, last.lon], [end.lat, end.lon]], { color: "#6c3fd1", weight: 3, opacity: 0.6, dashArray: "2 8" }).addTo(crawlLayer);
+    L.polyline([[last.lat, last.lon], [end.lat, end.lon]], { color: "#111111", weight: 3, opacity: 0.6, dashArray: "2 8" }).addTo(crawlLayer);
   }
   const line = state.route?.geometry?.length > 1 ? state.route.geometry : stops.map((s) => [s.bar.lat, s.bar.lon]);
   if (line.length > 1) {
-    L.polyline(line, { color: "#6c3fd1", weight: 5, opacity: 0.8, dashArray: state.route?.source === "osrm" ? null : "6 8" }).addTo(crawlLayer);
+    L.polyline(line, { color: "#111111", weight: 4, opacity: 0.9, dashArray: state.route?.source === "osrm" ? null : "6 8" }).addTo(crawlLayer);
   }
 }
 
@@ -543,11 +543,11 @@ function previewSuggestion(i) {
   previewLayer.clearLayers();
   const pts = state.suggestions[i].stops.map((s) => [s.bar.lat, s.bar.lon]);
   pts.forEach((p, n) => L.marker(p, { icon: numberedIcon(n + 1, "preview"), zIndexOffset: 2000 }).addTo(previewLayer));
-  L.polyline(pts, { color: "#f2a93b", weight: 4, dashArray: "6 8" }).addTo(previewLayer);
+  L.polyline(pts, { color: "#ff5fb8", weight: 4, dashArray: "6 8" }).addTo(previewLayer);
   const end = state.suggestions[i].end_leg;
   if (end) {
     L.marker([end.lat, end.lon], { icon: endIcon() }).bindPopup(esc(end.name)).addTo(previewLayer);
-    L.polyline([pts[pts.length - 1], [end.lat, end.lon]], { color: "#f2a93b", weight: 3, dashArray: "2 8" }).addTo(previewLayer);
+    L.polyline([pts[pts.length - 1], [end.lat, end.lon]], { color: "#ff5fb8", weight: 3, dashArray: "2 8" }).addTo(previewLayer);
     pts.push([end.lat, end.lon]);
   }
   fitTo(pts);
