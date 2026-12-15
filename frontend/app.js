@@ -956,7 +956,8 @@ async function init() {
   if (crawlId) {
     // Edit that crawl in place if we organise it. A shared crawl can only be read here with its edit token.
     const slug = params.get("share");
-    const token = slug && localStorage.getItem(`crawlr.edit.${slug}`);
+    // ?edit= carries the organiser's token (e.g. from the demo script or another device).
+    const token = slug && (params.get("edit") || localStorage.getItem(`crawlr.edit.${slug}`));
     if (token) share = { crawl_id: crawlId, slug, edit_token: token };
     else if (share?.crawl_id !== crawlId) share = null; // someone else's crawl: saving makes your own copy
     const headers = share?.crawl_id === crawlId ? { "X-Edit-Token": share.edit_token } : {};
@@ -994,9 +995,7 @@ async function init() {
   }
   renderShareControls();
   if (state.share) setShare(state.share);
-  if (crawlId && state.crawl.stops.length) {
-    history.replaceState(null, "", "/#crawl");
-  }
+  if (crawlId) history.replaceState(null, "", state.crawl.stops.length ? "/#crawl" : "/"); // also drops ?edit= from the address bar
   showScreen();
   crawlChanged({ fit: true });
 }
