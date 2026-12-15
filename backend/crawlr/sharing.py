@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS shares (
     voting_mode TEXT NOT NULL DEFAULT 'suggestion',
     allow_suggestions INTEGER NOT NULL DEFAULT 1,
     show_attendees INTEGER NOT NULL DEFAULT 1,
+    rounds_on INTEGER NOT NULL DEFAULT 1,      -- payments: take turns buying rounds
+    expenses_on INTEGER NOT NULL DEFAULT 0,    -- payments: log who paid what, settle up at the end
+    currency TEXT NOT NULL DEFAULT '$',
     join_code TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -109,12 +112,19 @@ class ShareSettings(BaseModel):
     voting_mode: VotingMode = "suggestion"
     allow_suggestions: bool = True
     show_attendees: bool = True
+    # Payments. Both can be on: then a round's price counts in the settle-up.
+    rounds_on: bool = True  # deal rounds (people take turns buying) when the crawl starts
+    expenses_on: bool = False  # log who paid for what during the crawl and settle up at the end
+    currency: str = Field(default="$", min_length=1, max_length=4)
 
 
 class ShareSettingsPatch(BaseModel):
     voting_mode: Optional[VotingMode] = None
     allow_suggestions: Optional[bool] = None
     show_attendees: Optional[bool] = None
+    rounds_on: Optional[bool] = None
+    expenses_on: Optional[bool] = None
+    currency: Optional[str] = Field(default=None, min_length=1, max_length=4)
     rotate_link: bool = False  # new slug; the old link stops working
 
 
@@ -155,6 +165,12 @@ class ShareStore:
             # Databases from before join codes: add the column and give every link a code.
             if "join_code" not in {r["name"] for r in con.execute("PRAGMA table_info(shares)")}:
                 con.execute("ALTER TABLE shares ADD COLUMN join_code TEXT")
+            # Databases from before the payments settings.
+            have = {r["name"] for r in con.execute("PRAGMA table_info(shares)")}
+            for col, ddl in (("rounds_on", "INTEGER NOT NULL DEFAULT 1"), ("expenses_on", "INTEGER NOT NULL DEFAULT 0"),
+                             ("currency", "TEXT NOT NULL DEFAULT '$'")):
+                if col not in have:
+                    con.execute(f"ALTER TABLE shares ADD COLUMN {col} {ddl}")
             con.execute("CREATE UNIQUE INDEX IF NOT EXISTS shares_join_code ON shares(join_code)")
             for r in con.execute("SELECT crawl_id FROM shares WHERE join_code IS NULL").fetchall():
                 set_join_code(con, r["crawl_id"])
@@ -169,6 +185,19 @@ class ShareStore:
             con.commit()
         finally:
             con.close()
+
+
+def clean_currency(text: str) -> str:
+    """The money symbol shown next to amounts, e.g. "$", "€" or "CHF"."""
+    return " ".join(text.split())[:4] or "$"
+
+
+def settings_of(row) -> ShareSettings:
+    return ShareSettings(
+        voting_mode=row["voting_mode"], allow_suggestions=bool(row["allow_suggestions"]),
+        show_attendees=bool(row["show_attendees"]), rounds_on=bool(row["rounds_on"]),
+        expenses_on=bool(row["expenses_on"]), currency=row["currency"],
+    )
 
 
 def new_slug() -> str:
@@ -349,9 +378,8 @@ def build_router(get_store, get_router) -> APIRouter:
     def info(row, request: Request, edit_token: str | None = None) -> ShareInfo:
         return ShareInfo(
             crawl_id=row["crawl_id"], slug=row["slug"], url=f"{base_url(request)}/c/{row['slug']}",
-            join_code=format_join_code(row["join_code"]),
-            voting_mode=row["voting_mode"], allow_suggestions=bool(row["allow_suggestions"]),
-            show_attendees=bool(row["show_attendees"]), edit_token=edit_token, updated_at=row["updated_at"],
+            join_code=format_join_code(row["join_code"]), **settings_of(row).model_dump(),
+            edit_token=edit_token, updated_at=row["updated_at"],
         )
 
     def save_crawl(con, crawl: Crawl) -> Crawl:
@@ -472,10 +500,7 @@ def build_router(get_store, get_router) -> APIRouter:
             crawl_out["id"] = None  # friends only need the link; the id is the organiser's handle
         return {
             "crawl": crawl_out,
-            "settings": ShareSettings(
-                voting_mode=row["voting_mode"], allow_suggestions=bool(row["allow_suggestions"]),
-                show_attendees=bool(row["show_attendees"]),
-            ).model_dump(),
+            "settings": settings_of(row).model_dump(),
             "slug": row["slug"],
             "join_code": format_join_code(row["join_code"]),
             "updated_at": row["updated_at"],
@@ -516,9 +541,11 @@ def build_router(get_store, get_router) -> APIRouter:
             now = _now()
             con.execute(
                 """INSERT INTO shares (crawl_id, slug, edit_token_hash, voting_mode, allow_suggestions,
-                   show_attendees, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   show_attendees, rounds_on, expenses_on, currency, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (crawl_id, new_slug(), _hash(token), settings.voting_mode,
-                 int(settings.allow_suggestions), int(settings.show_attendees), now, now),
+                 int(settings.allow_suggestions), int(settings.show_attendees),
+                 int(settings.rounds_on), int(settings.expenses_on), clean_currency(settings.currency), now, now),
             )
             set_join_code(con, crawl_id)
             row = share_row(con, crawl_id=crawl_id)
@@ -530,11 +557,17 @@ def build_router(get_store, get_router) -> APIRouter:
         with shares().conn() as con:
             row = share_row(con, crawl_id=crawl_id)
             check_edit(row, x_edit_token)
-            for field in ("voting_mode", "allow_suggestions", "show_attendees"):
+            if patch.currency is not None:
+                patch.currency = clean_currency(patch.currency)
+            for field in ("voting_mode", "allow_suggestions", "show_attendees", "rounds_on", "expenses_on", "currency"):
                 value = getattr(patch, field)
                 if value is not None:
                     con.execute(f"UPDATE shares SET {field} = ? WHERE crawl_id = ?",
                                 (int(value) if isinstance(value, bool) else value, crawl_id))
+            if patch.rounds_on is not None:
+                from .live import set_rounds  # late import: live builds on this module
+
+                set_rounds(con, crawl_id, patch.rounds_on)  # a live crawl deals (or stops) rounds now
             if patch.rotate_link:
                 con.execute("UPDATE shares SET slug = ? WHERE crawl_id = ?", (new_slug(), crawl_id))
                 set_join_code(con, crawl_id)  # the old code stops working with the old link

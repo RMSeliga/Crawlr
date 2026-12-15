@@ -12,6 +12,11 @@ made-up bars. Four fake friends join, a few drinks are logged, rounds are dealt 
 first stop's are bought, three friends share their location, a few bonuses are set up (two showing,
 two still hidden), and the crawl is at its second stop.
 
+Both payment options are on (the plan form's Payments section): rounds are dealt, the
+first stop's rounds are bought with their prices, a few expenses are logged ("Ben paid
+$23 for 3 beers for Ben, Cat and Dev"), and Cat has paid Ana back, so the settle-up
+box shows who still owes whom.
+
 It prints a host link (organiser tools + your own guest spot), a link to the same
 crawl in the planner (Crawlr's own map and walking directions), the crawl's join
 code (type it under "Join a crawl" on the home page) and one link per fake guest.
@@ -106,7 +111,9 @@ def main() -> None:
         crawl = ok(c.post("/api/crawls", json={
             "title": "Demo live crawl", "city": city_id, "start_time": "20:00", "stops": schedule(bars),
         }))
-        share = ok(c.post(f"/api/crawls/{crawl['id']}/share", json={"voting_mode": "suggestion"}))
+        share = ok(c.post(f"/api/crawls/{crawl['id']}/share", json={
+            "voting_mode": "suggestion", "rounds_on": True, "expenses_on": True, "currency": "$",
+        }))
         slug, host = share["slug"], {"X-Edit-Token": share["edit_token"]}
 
         def rsvp(name, answer="in"):
@@ -126,7 +133,7 @@ def main() -> None:
         }.items():
             bonus[title] = ok(c.post(f"/api/shared/{slug}/live/bonuses", json={"title": title, **body}, headers=host))["id"]
 
-        ok(c.post(f"/api/shared/{slug}/live/start", json={"rounds": True}, headers=host))
+        ok(c.post(f"/api/shared/{slug}/live/start", json={}, headers=host))  # rounds: from the Payments setting
 
         def drink(token, kind, name=None, stop=None):
             ok(c.post(f"/api/shared/{slug}/live/drinks", headers={"X-Guest-Token": token},
@@ -155,10 +162,27 @@ def main() -> None:
             ok(c.put(f"/api/shared/{slug}/live/location", json={"lat": lat, "lon": lon, "accuracy_m": 15},
                      headers={"X-Guest-Token": tokens[name]}))
 
-        rounds = ok(c.get(f"/api/shared/{slug}/live", headers=host))["rounds"]
-        for r in rounds:
+        view = ok(c.get(f"/api/shared/{slug}/live", headers=host))
+        prices = iter([31.50, 24.00, 27.75, 29.00])
+        for r in view["rounds"]:
             if r["stop_bar_id"] == first:
-                ok(c.put(f"/api/shared/{slug}/live/rounds/{r['id']}/bought", json={"bought": True}, headers=host))
+                ok(c.put(f"/api/shared/{slug}/live/rounds/{r['id']}/bought", json={"bought": True, "cost": next(prices, 25.0)},
+                         headers=host))
+
+        # Expenses: who paid what, and for whom.
+        ids = {p["name"]: p["id"] for p in view["people"]}
+        everyone = list(ids.values())
+        for payer, amount, note, split in (
+            ("Ben", 23.00, "3 beers", ["Ben", "Cat", "Dev"]),
+            ("Ana", 18.00, "Nachos", list(ids)),
+            ("Host", 12.50, "Shots", ["Host", "Ana"]),
+        ):
+            ok(c.post(f"/api/shared/{slug}/live/expenses", headers={"X-Guest-Token": tokens.get(payer, you)},
+                      json={"amount": amount, "note": note, "split_ids": [ids[n] for n in split] if split else everyone,
+                            "stop_bar_id": first}))
+        # Cat already paid Ana back for the nachos.
+        ok(c.post(f"/api/shared/{slug}/live/payments", headers={"X-Guest-Token": tokens["Cat"]},
+                  json={"to_id": ids["Ana"], "amount": 3.60}))
 
     print("\nDemo live crawl ready. Start Crawlr (run-crawlr.bat) and open:\n")
     print(f"  You, the host:  {base}/c/{slug}?edit={share['edit_token']}&guest={you}")
@@ -171,6 +195,8 @@ def main() -> None:
     print(f"  Plan a new crawl: {base}/#plan  (try Where? -> Draw it on a map)")
     print("\nOn the map + directions page: tap a white dot to add that bar, or drag a walk between")
     print("two stops onto a dot (on a phone, press and hold the walk first).")
+    print("\nPayments: rounds and expense tracking are both on. Open a guest link to see Expenses")
+    print("and Settle up; the host can switch either off under Payments on the organiser box.")
     print("\nOpen guest links in a private window: each browser remembers one person per crawl.")
     print(f"Database: {config.DB_PATH}")
 

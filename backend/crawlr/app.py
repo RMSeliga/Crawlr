@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, live, planner, roads, sharing, transit
+from . import config, live, payments, planner, roads, sharing, transit
 from .geo import bbox_area_km2
 from .geocode import GeocodeError, search_address, search_cities
 from .models import Bar, BBox, City, Crawl, Place, Prefs, Road, Route, Stop, Suggestion, SwapOption
@@ -251,6 +251,7 @@ def get_crawl(crawl_id: str, x_edit_token: Optional[str] = Header(None)):
 # --------------------------------------------------------------------------- sharing
 app.include_router(sharing.build_router(lambda: store, lambda: router))
 app.include_router(live.build_router(lambda: store))
+app.include_router(payments.build_router(lambda: store))
 
 
 # --------------------------------------------------------------------------- frontend

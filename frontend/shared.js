@@ -114,6 +114,12 @@ function render() {
     $("#voting-mode").value = settings.voting_mode;
     $("#allow-suggestions").checked = settings.allow_suggestions;
     $("#show-attendees").checked = settings.show_attendees;
+    $("#pay-rounds").checked = settings.rounds_on;
+    $("#pay-expenses").checked = settings.expenses_on;
+    const cur = $("#pay-currency");
+    if (![...cur.options].some((o) => o.value === settings.currency)) cur.add(new Option(settings.currency));
+    cur.value = settings.currency;
+    $("#pay-currency-label").hidden = !settings.expenses_on;
     $("#edit-in-builder").href = `/?crawl=${encodeURIComponent(crawl.id)}&share=${encodeURIComponent(slug)}`;
   }
 
@@ -278,6 +284,9 @@ $("#suggest-box").addEventListener("toggle", (e) => { if (e.target.open) searchB
 $("#voting-mode").addEventListener("change", (e) => patchShare({ voting_mode: e.target.value }));
 $("#allow-suggestions").addEventListener("change", (e) => patchShare({ allow_suggestions: e.target.checked }));
 $("#show-attendees").addEventListener("change", (e) => patchShare({ show_attendees: e.target.checked }));
+$("#pay-rounds").addEventListener("change", (e) => patchShare({ rounds_on: e.target.checked }));
+$("#pay-expenses").addEventListener("change", (e) => patchShare({ expenses_on: e.target.checked }));
+$("#pay-currency").addEventListener("change", (e) => patchShare({ currency: e.target.value }));
 // Use the app's public address (e.g. a Cloudflare tunnel) for copied links, even on localhost.
 let publicOrigin = location.origin;
 fetch("/api/config").then((r) => (r.ok ? r.json() : {}))

@@ -117,6 +117,20 @@
           <label class="check"><input type="radio" name="voting_mode" value="democratic"> The group: majority vote wins</label>
         </fieldset>
 
+        <fieldset class="payments-set">
+          <legend>Payments</legend>
+          <label class="check"><input name="rounds_on" type="checkbox" checked> Take turns buying rounds</label>
+          <p class="muted small hint">When the crawl starts, everyone who's in gets a round to buy, spread over the stops.</p>
+          <label class="check"><input name="expenses_on" type="checkbox"> Track who paid for what</label>
+          <p class="muted small hint">Log each tab during the crawl, e.g. "Bob paid 23 for 3 beers for Bob, Tim and Doug". At the end you see who owes whom, in as few payments as possible.</p>
+          <p id="both-note" class="muted small hint" hidden>With both on, the buyer can add what each round cost, so pricier rounds even out in the settle-up.</p>
+          <label id="currency-label" class="inline-label" hidden>Currency
+            <select name="currency">
+              <option>$</option><option>€</option><option>£</option><option>CHF</option><option>kr</option><option>¥</option><option>zł</option>
+            </select>
+          </label>
+        </fieldset>
+
         <details class="more">
           <summary>Advanced settings</summary>
           <label>Default minutes at each bar <input name="minutes_per_stop" type="number" min="10" max="240" value="30" inputmode="numeric"></label>

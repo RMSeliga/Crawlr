@@ -115,28 +115,47 @@ function renderLive() {
 
   // ---- Rounds
   $("#live-rounds").hidden = !live.rounds_on;
+  const pay = live.payments || {};
+  const priced = new Map((pay.expenses || []).filter((e) => e.round_id != null).map((e) => [e.round_id, e.amount_cents]));
   if (live.rounds_on) {
     const myOpen = live.rounds.filter((r) => r.mine && !r.bought);
     const upNext = live.rounds.find((r) => !r.bought);
-    $("#rounds-next").textContent = upNext
-      ? `Next round: ${upNext.buyer ? (upNext.mine ? "you!" : upNext.buyer) : "nobody yet, anyone can take it"}`
-      : "Every round has been bought. Cheers!";
+    const owing = [...new Set(live.rounds.filter((r) => !r.bought && r.buyer).map((r) => r.mine ? "you" : r.buyer))];
+    $("#rounds-next").textContent = !upNext
+      ? "Every round has been bought. Cheers!"
+      : !isLive
+        ? `Rounds not bought: ${owing.length ? `${owing.join(", ")} still owe${owing.length === 1 && owing[0] !== "you" ? "s" : ""} one` : "nobody was down for them"}.`
+        : `Next round: ${upNext.buyer ? (upNext.mine ? "you!" : upNext.buyer) : "nobody yet, anyone can take it"}`;
     const ol = $("#rounds");
     ol.innerHTML = "";
     for (const r of live.rounds) {
       const li = document.createElement("li");
       li.className = `round ${r.bought ? "bought" : ""} ${r.mine ? "mine" : ""} ${r.stop_bar_id === now?.bar_id ? "here" : ""}`;
       let btn = "";
+      const canPrice = pay.expenses_on && (r.mine || live.organiser) && r.buyer_id != null;
       if (isLive && !r.bought) {
+        if (canPrice) btn += `<input class="round-cost" inputmode="decimal" placeholder="Cost" aria-label="What the round cost (optional)">`;
         if (r.mine || live.organiser) btn += '<button class="primary small bought-btn">Bought</button>';
         if (r.buyer_id == null && me) btn += '<button class="ghost small take-btn">I\'ll take it</button>';
         else if (!r.mine && myOpen.length && r.buyer_id != null) btn += '<button class="ghost small swap-btn" title="Swap with your next round">Swap</button>';
-      } else if (isLive && r.bought && (r.mine || live.organiser)) {
-        btn = '<button class="ghost small unbought-btn" title="Not bought after all">Undo</button>';
+      } else if (r.bought && canPrice && !priced.has(r.id)) {
+        btn = `<input class="round-cost" inputmode="decimal" placeholder="Cost" aria-label="What the round cost"><button class="ghost small price-btn">Add price</button>`;
       }
+      if (isLive && r.bought && (r.mine || live.organiser)) btn += '<button class="ghost small unbought-btn" title="Not bought after all">Undo</button>';
+      const price = priced.has(r.id) ? ` · ${money(priced.get(r.id))}` : "";
       li.innerHTML = `<div><b>${esc(r.buyer || "Up for grabs")}</b>${r.bought ? " ✓" : ""}
-        <div class="muted small">${esc(stopName(crawl, r.stop_bar_id))}</div></div><div class="row">${btn}</div>`;
-      li.querySelector(".bought-btn")?.addEventListener("click", () => liveAction(`/rounds/${r.id}/bought`, "PUT", { bought: true }));
+        <div class="muted small">${esc(stopName(crawl, r.stop_bar_id))}${price}</div></div><div class="row">${btn}</div>`;
+      const costOf = () => parseAmount(li.querySelector(".round-cost")?.value);
+      li.querySelector(".bought-btn")?.addEventListener("click", () => {
+        const cost = costOf();
+        if (Number.isNaN(cost)) { setStatus("That cost doesn't look like an amount.", "error"); return; }
+        liveAction(`/rounds/${r.id}/bought`, "PUT", { bought: true, ...(cost ? { cost } : {}) });
+      });
+      li.querySelector(".price-btn")?.addEventListener("click", () => {
+        const amount = costOf();
+        if (!amount) { setStatus("Type what the round cost first.", "error"); return; }
+        liveAction(`/rounds/${r.id}/cost`, "PUT", { amount });
+      });
       li.querySelector(".unbought-btn")?.addEventListener("click", () => liveAction(`/rounds/${r.id}/bought`, "PUT", { bought: false }));
       li.querySelector(".take-btn")?.addEventListener("click", () => liveAction(`/rounds/${r.id}/take`));
       li.querySelector(".swap-btn")?.addEventListener("click", () =>
@@ -144,6 +163,9 @@ function renderLive() {
       ol.appendChild(li);
     }
   }
+
+  // ---- Payments: expenses and settle-up
+  renderPayments(isLive);
 
   // ---- The group
   $("#group-total").textContent = `${live.totals.drinks} drink${live.totals.drinks === 1 ? "" : "s"}`;
@@ -166,7 +188,6 @@ function renderLive() {
   // ---- Host
   $("#live-host").hidden = !(live.organiser && isLive);
   if (live.organiser && isLive) {
-    $("#rounds-on").checked = live.rounds_on;
     $("#reshuffle").hidden = !live.rounds_on;
     $("#host-others").innerHTML = live.others.length
       ? `<p class="muted small">Not on the crawl: ${live.others.map((o) => `${esc(o.name)} <button class="ghost small add" data-id="${o.id}">Add</button>`).join(" ")}</p>`
@@ -246,6 +267,128 @@ $("#bonus-form").addEventListener("submit", async (ev) => {
   if (!body.title) return;
   await liveAction("/bonuses", "POST", body, "Bonus added.");
   $("#bonus-title").value = "";
+});
+
+// ------------------------------------------------------------------ payments
+let splitOff = new Set(); // people un-ticked in "Split between" (everyone else shares the next expense)
+let payerPick = null;
+
+function money(cents) {
+  const cur = live?.payments?.currency || "$";
+  const n = (cents / 100).toFixed(2);
+  return /^[$€£¥]$/.test(cur) ? `${cur}${n}` : `${n} ${cur}`;
+}
+
+/** "12,50" or "12.5" -> 12.5; "" -> null; junk -> NaN. */
+function parseAmount(text) {
+  const t = (text || "").trim().replace(/[^\d.,]/g, "").replace(",", ".");
+  if (!t) return (text || "").trim() ? NaN : null;
+  const n = Number(t);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : NaN;
+}
+
+function renderPayments(isLive) {
+  const pay = live.payments || {};
+  const on = !!pay.expenses_on;
+  $("#live-expenses").hidden = !on;
+  $("#live-settle").hidden = !on;
+  if (!on) return;
+  // At the end, settling up is the main thing: put it right under the banner.
+  if (!isLive) $("#live-banner").after($("#live-settle"));
+  else $("#live-expenses").after($("#live-settle")); // while live, logging comes first
+
+  const meId = live.me?.id ?? null;
+  const people = live.people;
+  $("#expense-cur").textContent = pay.currency;
+  $("#spent-total").textContent = pay.total_cents ? money(pay.total_cents) : "";
+
+  // Form: who paid (me by default) and who shares it (everyone by default).
+  const payer = $("#expense-payer");
+  if (payerPick == null || !people.some((p) => p.id === payerPick)) payerPick = meId ?? people[0]?.id ?? null;
+  payer.innerHTML = people.map((p) => `<option value="${p.id}">${esc(p.name)}${p.id === meId ? " (you)" : ""}</option>`).join("");
+  if (payerPick != null) payer.value = String(payerPick);
+  $("#expense-split").innerHTML = people.map((p) =>
+    `<button type="button" class="chip ${splitOff.has(p.id) ? "" : "on"}" data-id="${p.id}" aria-pressed="${!splitOff.has(p.id)}">${esc(p.name)}</button>`).join("");
+  $("#expense-split").querySelectorAll(".chip").forEach((b) => {
+    b.onclick = () => {
+      const id = Number(b.dataset.id);
+      splitOff.has(id) ? splitOff.delete(id) : splitOff.add(id);
+      renderPayments(isLive);
+    };
+  });
+
+  // Expenses, newest first.
+  const ul = $("#expenses");
+  const list = [...pay.expenses].reverse();
+  ul.innerHTML = list.length ? "" : '<li class="muted small">Nothing logged yet.</li>';
+  for (const e of list) {
+    const li = document.createElement("li");
+    li.className = e.kind;
+    const who = e.split.map((x) => esc(x.name)).join(", ");
+    let main, sub;
+    if (e.kind === "payment") {
+      main = `<b>${esc(e.payer)}</b> paid <b>${esc(e.split[0]?.name || "")}</b> back`;
+      sub = "Settled up";
+    } else {
+      main = `<b>${esc(e.payer)}</b> paid${e.kind === "round" ? " for a round" : ""}${e.note && e.kind !== "round" ? ` · ${esc(e.note)}` : ""}`;
+      sub = `${e.split.length === people.length && e.split.length > 1 ? "Split by everyone" : `For ${who}`}${e.stop_bar_id ? ` · ${esc(stopName(view.crawl, e.stop_bar_id))}` : ""}`;
+    }
+    li.innerHTML = `<div class="grow"><div>${main}</div><div class="muted small">${sub}</div></div>
+      <span class="amount">${money(e.amount_cents)}</span>
+      ${e.can_delete ? '<button class="ghost small undo" title="Delete">✕</button>' : ""}`;
+    li.querySelector(".undo")?.addEventListener("click", () => {
+      if (confirm(`Delete ${e.kind === "payment" ? "this payment" : `"${e.note || "this expense"}"`} (${money(e.amount_cents)})?`)) liveAction(`/expenses/${e.id}`, "DELETE");
+    });
+    ul.appendChild(li);
+  }
+
+  // Settle-up.
+  const mine = pay.balances.find((b) => b.me);
+  $("#settle-me").textContent = !mine || !mine.net_cents
+    ? (meId != null ? "You're all square." : "")
+    : mine.net_cents > 0 ? `You're owed ${money(mine.net_cents)}.` : `You owe ${money(-mine.net_cents)}.`;
+  $("#settle-me").className = `settle-me ${mine?.net_cents > 0 ? "plus" : mine?.net_cents < 0 ? "minus" : ""}`;
+  $("#settle-me").hidden = meId == null;
+  const tl = $("#transfers");
+  tl.innerHTML = "";
+  for (const t of pay.transfers) {
+    const li = document.createElement("li");
+    li.className = t.mine ? "mine" : "";
+    const from = t.from_id === meId ? "You" : esc(t.from);
+    const to = t.to_id === meId ? "you" : esc(t.to);
+    li.innerHTML = `<span class="grow">${from} → ${to}</span><b class="amount">${money(t.cents)}</b>
+      ${t.mine || live.organiser ? '<button class="ghost small paid-btn">Mark paid</button>' : ""}`;
+    li.querySelector(".paid-btn")?.addEventListener("click", () => {
+      if (confirm(`Record that ${t.from} paid ${t.to} ${money(t.cents)}? No money moves through Crawlr.`)) {
+        liveAction("/payments", "POST", { from_id: t.from_id, to_id: t.to_id, amount: t.cents / 100 }, "Payment recorded.");
+      }
+    });
+    tl.appendChild(li);
+  }
+  const notes = [];
+  if (!pay.transfers.length) notes.push(pay.expenses.length ? "Everyone's square. 🎉" : "Log what people pay and this shows who owes whom.");
+  else notes.push(`${pay.transfers.length} payment${pay.transfers.length === 1 ? "" : "s"} settle${pay.transfers.length === 1 ? "s" : ""} everything. Pay each other however you like, then tap Mark paid.`);
+  if (pay.unpriced_rounds) notes.push(`${pay.unpriced_rounds} bought round${pay.unpriced_rounds === 1 ? " has" : "s have"} no price yet, so ${pay.unpriced_rounds === 1 ? "it isn't" : "they aren't"} counted. Add prices under Rounds.`);
+  $("#settle-note").textContent = notes.join(" ");
+  $("#balances").innerHTML = pay.balances.map((b) => `
+    <li class="${b.me ? "me" : ""}"><span>${esc(b.name)}${b.me ? " (you)" : ""}</span>
+      <span class="muted small">paid ${money(b.paid_cents)} · share ${money(b.share_cents)}</span>
+      <b class="amount ${b.net_cents > 0 ? "plus" : b.net_cents < 0 ? "minus" : ""}">${b.net_cents > 0 ? "+" : b.net_cents < 0 ? "−" : ""}${money(Math.abs(b.net_cents))}</b></li>`).join("")
+    || '<li class="muted small">Nothing yet.</li>';
+}
+
+$("#expense-payer").addEventListener("change", (e) => { payerPick = Number(e.target.value); });
+$("#split-all").addEventListener("click", () => { splitOff = new Set(); renderLive(); });
+$("#expense-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const amount = parseAmount($("#expense-amount").value);
+  if (!amount) { setStatus("Type an amount, e.g. 23 or 23.50.", "error"); $("#expense-amount").focus(); return; }
+  const split = live.people.filter((p) => !splitOff.has(p.id)).map((p) => p.id);
+  if (!split.length) { setStatus("Pick at least one person to split it between.", "error"); return; }
+  const note = $("#expense-note").value.trim();
+  await liveAction("/expenses", "POST", { amount, note: note || null, payer_id: payerPick, split_ids: split }, `${money(Math.round(amount * 100))} logged.`);
+  $("#expense-amount").value = "";
+  $("#expense-note").value = "";
 });
 
 // ------------------------------------------------------------------ live location
@@ -340,7 +483,7 @@ $("#share-location").addEventListener("change", (e) => {
 // ------------------------------------------------------------------ actions
 $("#start-crawl").addEventListener("click", async () => {
   if (!confirm("Start the crawl now? Everyone who said \"I'm in\" joins, and the live view opens for them.")) return;
-  await liveAction("/start", "POST", { rounds: $("#start-rounds").checked }, "The crawl is live. Have fun!");
+  await liveAction("/start", "POST", {}, "The crawl is live. Have fun!");
   refresh();
 });
 $("#end-crawl").addEventListener("click", () => {
@@ -349,7 +492,6 @@ $("#end-crawl").addEventListener("click", () => {
 $("#reshuffle").addEventListener("click", () => {
   if (confirm("Deal the rounds nobody has bought yet again, in a new random order?")) liveAction("/rounds/reshuffle", "POST", undefined, "Rounds reshuffled.");
 });
-$("#rounds-on").addEventListener("change", (e) => liveAction("/rounds-on", "PUT", { rounds: e.target.checked }));
 $("#hide-drinks").addEventListener("change", (e) => liveAction("/me", "PATCH", { hide_drinks: e.target.checked }));
 $("#drink-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();

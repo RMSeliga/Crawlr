@@ -208,6 +208,9 @@ label.check { font-size: 0.95rem; margin: 4px 0; cursor: pointer; }
 .prefs label.check input { width: 20px; }
 fieldset { border: var(--bw) solid var(--ink); border-radius: var(--radius); background: var(--card); padding: 8px 14px 12px; margin: 0; display: grid; gap: 2px; min-width: 0; }
 fieldset label.check { margin: 0; }
+.prefs .hint { margin: -2px 0 6px 30px; }
+.prefs label.inline-label { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.prefs label.inline-label select { width: auto; min-width: 90px; }
 legend { font-size: 0.82rem; font-weight: 700; padding: 2px 8px; background: var(--ink); color: #fff; border-radius: 4px; }
 .range-ends { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); font-weight: 500; }
 

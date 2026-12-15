@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import random
 import secrets
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
@@ -110,6 +111,10 @@ CREATE TABLE IF NOT EXISTS live_locations (
 
 # --------------------------------------------------------------------------- wire shapes
 class StartRequest(BaseModel):
+    rounds: Optional[bool] = None  # None = use the crawl's payments setting
+
+
+class RoundsOnRequest(BaseModel):
     rounds: bool = True
 
 
@@ -137,6 +142,7 @@ class AttendeePatch(BaseModel):
 
 class BoughtRequest(BaseModel):
     bought: bool = True
+    cost: Optional[float] = Field(default=None, gt=0, le=100000)  # with expense tracking on: what it cost
 
 
 class SwapRequest(BaseModel):
@@ -203,103 +209,147 @@ def _stays(crawl: Crawl) -> list[int]:
     return out
 
 
-# --------------------------------------------------------------------------- router
-def build_router(get_store) -> APIRouter:
-    _stores: dict[Path, ShareStore] = {}
+# --------------------------------------------------------------------------- helpers
+# Shared by the live and payments routers. Each takes an open connection.
+_stores: dict[Path, ShareStore] = {}
 
+
+def open_db(get_store):
+    """A connection to the app's database, with the sharing, live and payments tables."""
+    from . import payments  # late import: payments builds on this module
+
+    path = Path(get_store().path)
+    if path not in _stores:
+        store = ShareStore(path)  # makes the sharing tables if needed
+        with store.conn() as con:
+            con.executescript(SCHEMA)
+            con.executescript(payments.SCHEMA)
+        _stores[path] = store
+    return _stores[path].conn()
+
+
+def share_row(con, slug: str):
+    row = con.execute("SELECT * FROM shares WHERE slug = ?", (slug,)).fetchone()
+    if not row:
+        raise HTTPException(404, "This crawl link doesn't exist or was turned off")
+    return row
+
+
+def is_organiser(row, token: str | None) -> bool:
+    return bool(token) and secrets.compare_digest(_hash(token), row["edit_token_hash"])
+
+
+def require_organiser(row, token: str | None) -> None:
+    if not is_organiser(row, token):
+        raise HTTPException(403, "Only the organiser can do that")
+
+
+def me(con, row, token: str | None):
+    """The caller as a participant of this crawl, with ``attending`` set, or None."""
+    if not token:
+        return None
+    return con.execute(
+        """SELECT p.*, a.participant_id IS NOT NULL AS attending, COALESCE(a.hide_drinks, 0) AS hide_drinks
+           FROM participants p LEFT JOIN live_attendees a
+             ON a.crawl_id = p.crawl_id AND a.participant_id = p.id
+           WHERE p.crawl_id = ? AND p.guest_token_hash = ?""",
+        (row["crawl_id"], _hash(token)),
+    ).fetchone()
+
+
+def state(con, crawl_id: str):
+    return con.execute("SELECT * FROM live_state WHERE crawl_id = ?", (crawl_id,)).fetchone()
+
+
+def require_live(con, crawl_id: str):
+    st = state(con, crawl_id)
+    if not st:
+        raise HTTPException(409, "The crawl hasn't started yet")
+    if st["status"] != "live":
+        raise HTTPException(409, "The crawl has ended")
+    return st
+
+
+def require_attendee(con, row, token):
+    p = me(con, row, token)
+    if not p or not p["attending"]:
+        raise HTTPException(403, "Only people on this crawl can do that")
+    return p
+
+
+def load_crawl(con, crawl_id: str) -> Crawl:
+    r = con.execute("SELECT data FROM crawls WHERE id = ?", (crawl_id,)).fetchone()
+    if not r:
+        raise HTTPException(404, "Crawl not found")
+    return Crawl(**json.loads(r["data"]))
+
+
+def touch(con, crawl_id: str) -> None:
+    con.execute("UPDATE shares SET updated_at = ? WHERE crawl_id = ?", (_now(), crawl_id))
+
+
+def attendee_ids(con, crawl_id: str) -> list[int]:
+    return [r[0] for r in con.execute(
+        "SELECT participant_id FROM live_attendees WHERE crawl_id = ? ORDER BY participant_id", (crawl_id,)
+    )]
+
+
+def build_rounds(con, crawl_id: str, crawl: Crawl) -> None:
+    """(Re)deal the rounds not bought yet, in a fresh random order of the attendees."""
+    con.execute("DELETE FROM rounds WHERE crawl_id = ? AND bought = 0", (crawl_id,))
+    bought = con.execute("SELECT COUNT(*) FROM rounds WHERE crawl_id = ?", (crawl_id,)).fetchone()[0]
+    people = attendee_ids(con, crawl_id)
+    random.shuffle(people)
+    plan = plan_rounds([s.bar_id for s in crawl.stops], _stays(crawl), people)
+    for seq, (bar_id, pid) in enumerate(plan[bought:], start=bought):
+        con.execute(
+            "INSERT INTO rounds (crawl_id, seq, stop_bar_id, participant_id) VALUES (?, ?, ?, ?)",
+            (crawl_id, seq, bar_id, pid),
+        )
+
+
+def add_attendee(con, crawl_id: str, pid: int) -> None:
+    st = state(con, crawl_id)
+    _add_attendee_late(con, crawl_id, pid, bool(st and st["rounds_on"]))
+
+
+def remove_attendee(con, crawl_id: str, pid: int) -> None:
+    con.execute("DELETE FROM live_attendees WHERE crawl_id = ? AND participant_id = ?", (crawl_id, pid))
+    con.execute("DELETE FROM live_locations WHERE crawl_id = ? AND participant_id = ?", (crawl_id, pid))
+    # Their rounds not bought yet become up for grabs.
+    con.execute(
+        "UPDATE rounds SET participant_id = NULL WHERE crawl_id = ? AND participant_id = ? AND bought = 0",
+        (crawl_id, pid),
+    )
+
+
+def set_rounds(con, crawl_id: str, on: bool) -> None:
+    """Turn rounds on or off for a crawl that has started (no-op before it starts: the
+    share's setting is used at the start). Turning them on deals the rounds."""
+    con.execute("UPDATE shares SET rounds_on = ? WHERE crawl_id = ?", (int(on), crawl_id))
+    try:
+        st = state(con, crawl_id)
+    except sqlite3.OperationalError:  # live tables not created yet: no crawl has started
+        return
+    if not st:
+        return
+    con.execute("UPDATE live_state SET rounds_on = ? WHERE crawl_id = ?", (int(on), crawl_id))
+    if on and not st["rounds_on"] and st["status"] == "live":
+        build_rounds(con, crawl_id, load_crawl(con, crawl_id))
+
+
+# --------------------------------------------------------------------------- router
+def payments_view(con, row, st, my_id, organiser) -> dict:
+    from .payments import payments_view as view
+
+    return view(con, row, st, my_id, organiser)
+
+
+def build_router(get_store) -> APIRouter:
     def conn():
-        path = Path(get_store().path)
-        if path not in _stores:
-            store = ShareStore(path)  # makes the sharing tables if needed
-            with store.conn() as con:
-                con.executescript(SCHEMA)
-            _stores[path] = store
-        return _stores[path].conn()
+        return open_db(get_store)
 
     api = APIRouter()
-
-    # ---- helpers ----------------------------------------------------------
-    def share_row(con, slug: str):
-        row = con.execute("SELECT * FROM shares WHERE slug = ?", (slug,)).fetchone()
-        if not row:
-            raise HTTPException(404, "This crawl link doesn't exist or was turned off")
-        return row
-
-    def is_organiser(row, token: str | None) -> bool:
-        return bool(token) and secrets.compare_digest(_hash(token), row["edit_token_hash"])
-
-    def require_organiser(row, token: str | None) -> None:
-        if not is_organiser(row, token):
-            raise HTTPException(403, "Only the organiser can do that")
-
-    def me(con, row, token: str | None):
-        """The caller as a participant of this crawl, with ``attending`` set, or None."""
-        if not token:
-            return None
-        return con.execute(
-            """SELECT p.*, a.participant_id IS NOT NULL AS attending, COALESCE(a.hide_drinks, 0) AS hide_drinks
-               FROM participants p LEFT JOIN live_attendees a
-                 ON a.crawl_id = p.crawl_id AND a.participant_id = p.id
-               WHERE p.crawl_id = ? AND p.guest_token_hash = ?""",
-            (row["crawl_id"], _hash(token)),
-        ).fetchone()
-
-    def state(con, crawl_id: str):
-        return con.execute("SELECT * FROM live_state WHERE crawl_id = ?", (crawl_id,)).fetchone()
-
-    def require_live(con, crawl_id: str):
-        st = state(con, crawl_id)
-        if not st:
-            raise HTTPException(409, "The crawl hasn't started yet")
-        if st["status"] != "live":
-            raise HTTPException(409, "The crawl has ended")
-        return st
-
-    def require_attendee(con, row, token):
-        p = me(con, row, token)
-        if not p or not p["attending"]:
-            raise HTTPException(403, "Only people on this crawl can do that")
-        return p
-
-    def load_crawl(con, crawl_id: str) -> Crawl:
-        r = con.execute("SELECT data FROM crawls WHERE id = ?", (crawl_id,)).fetchone()
-        if not r:
-            raise HTTPException(404, "Crawl not found")
-        return Crawl(**json.loads(r["data"]))
-
-    def touch(con, crawl_id: str) -> None:
-        con.execute("UPDATE shares SET updated_at = ? WHERE crawl_id = ?", (_now(), crawl_id))
-
-    def attendee_ids(con, crawl_id: str) -> list[int]:
-        return [r[0] for r in con.execute(
-            "SELECT participant_id FROM live_attendees WHERE crawl_id = ? ORDER BY participant_id", (crawl_id,)
-        )]
-
-    def build_rounds(con, crawl_id: str, crawl: Crawl) -> None:
-        """(Re)deal the rounds not bought yet, in a fresh random order of the attendees."""
-        con.execute("DELETE FROM rounds WHERE crawl_id = ? AND bought = 0", (crawl_id,))
-        bought = con.execute("SELECT COUNT(*) FROM rounds WHERE crawl_id = ?", (crawl_id,)).fetchone()[0]
-        people = attendee_ids(con, crawl_id)
-        random.shuffle(people)
-        plan = plan_rounds([s.bar_id for s in crawl.stops], _stays(crawl), people)
-        for seq, (bar_id, pid) in enumerate(plan[bought:], start=bought):
-            con.execute(
-                "INSERT INTO rounds (crawl_id, seq, stop_bar_id, participant_id) VALUES (?, ?, ?, ?)",
-                (crawl_id, seq, bar_id, pid),
-            )
-
-    def add_attendee(con, crawl_id: str, pid: int) -> None:
-        st = state(con, crawl_id)
-        _add_attendee_late(con, crawl_id, pid, bool(st and st["rounds_on"]))
-
-    def remove_attendee(con, crawl_id: str, pid: int) -> None:
-        con.execute("DELETE FROM live_attendees WHERE crawl_id = ? AND participant_id = ?", (crawl_id, pid))
-        con.execute("DELETE FROM live_locations WHERE crawl_id = ? AND participant_id = ?", (crawl_id, pid))
-        # Their rounds not bought yet become up for grabs.
-        con.execute(
-            "UPDATE rounds SET participant_id = NULL WHERE crawl_id = ? AND participant_id = ? AND bought = 0",
-            (crawl_id, pid),
-        )
 
     def live_view(con, row, guest_token, edit_token) -> dict:
         crawl_id = row["crawl_id"]
@@ -377,6 +427,7 @@ def build_router(get_store) -> APIRouter:
                 for l in locations if l["participant_id"] in names
             ],
             **bonus_view(con, crawl_id, crawl, st, my_id, organiser, names),
+            "payments": payments_view(con, row, st, my_id, organiser),
             "rounds": [
                 {"id": r["id"], "seq": r["seq"], "stop_bar_id": r["stop_bar_id"],
                  "buyer_id": r["participant_id"], "buyer": names.get(r["participant_id"]),
@@ -459,16 +510,19 @@ def build_router(get_store) -> APIRouter:
             crawl = load_crawl(con, crawl_id)
             if not crawl.stops:
                 raise HTTPException(400, "Add at least one stop first")
+            rounds = bool(row["rounds_on"]) if req.rounds is None else req.rounds
+            if rounds != bool(row["rounds_on"]):
+                con.execute("UPDATE shares SET rounds_on = ? WHERE crawl_id = ?", (int(rounds), crawl_id))
             con.execute(
                 "INSERT INTO live_state (crawl_id, status, rounds_on, started_at) VALUES (?, 'live', ?, ?)",
-                (crawl_id, int(req.rounds), _now()),
+                (crawl_id, int(rounds), _now()),
             )
             for (pid,) in con.execute(
                 "SELECT id FROM participants WHERE crawl_id = ? AND rsvp = 'in'", (crawl_id,)
             ).fetchall():
                 con.execute("INSERT OR IGNORE INTO live_attendees (crawl_id, participant_id) VALUES (?, ?)",
                             (crawl_id, pid))
-            if req.rounds:
+            if rounds:
                 build_rounds(con, crawl_id, crawl)
             touch(con, crawl_id)
         return {"ok": True}
@@ -525,14 +579,12 @@ def build_router(get_store) -> APIRouter:
         return {"ok": True}
 
     @api.put("/api/shared/{slug}/live/rounds-on")
-    def rounds_on(slug: str, req: StartRequest, x_edit_token: Optional[str] = Header(None)):
+    def rounds_on(slug: str, req: RoundsOnRequest, x_edit_token: Optional[str] = Header(None)):
         with conn() as con:
             row = share_row(con, slug)
             require_organiser(row, x_edit_token)
-            st = require_live(con, row["crawl_id"])
-            con.execute("UPDATE live_state SET rounds_on = ? WHERE crawl_id = ?", (int(req.rounds), row["crawl_id"]))
-            if req.rounds and not st["rounds_on"]:
-                build_rounds(con, row["crawl_id"], load_crawl(con, row["crawl_id"]))
+            require_live(con, row["crawl_id"])
+            set_rounds(con, row["crawl_id"], req.rounds)
         return {"ok": True}
 
     # ---- guests ---------------------------------------------------------------
@@ -613,6 +665,15 @@ def build_router(get_store) -> APIRouter:
                 if r["participant_id"] != p["id"]:
                     raise HTTPException(403, "Only the person buying it (or the organiser) can mark this round")
             con.execute("UPDATE rounds SET bought = ? WHERE id = ?", (int(req.bought), round_id))
+            from . import payments
+
+            if not req.bought:
+                payments.clear_round_cost(con, row["crawl_id"], round_id)  # not bought after all: no price
+            elif req.cost is not None:
+                if not payments.expenses_on(row):
+                    raise HTTPException(409, "Expense tracking is off for this crawl")
+                p = me(con, row, x_guest_token)
+                payments.set_round_cost(con, row["crawl_id"], r, payments.to_cents(req.cost), p["id"] if p else None)
         return {"ok": True}
 
     @api.post("/api/shared/{slug}/live/rounds/{round_id}/take")

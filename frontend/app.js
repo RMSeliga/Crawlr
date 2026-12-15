@@ -608,10 +608,22 @@ const VOTING_LABELS = {
 };
 const chosenVotingMode = () => $("#suggest-form").querySelector("input[name=voting_mode]:checked")?.value || "suggestion";
 
+/** The plan form's Payments section, as share settings. */
+function chosenPayments() {
+  const f = $("#suggest-form");
+  return { rounds_on: f.rounds_on.checked, expenses_on: f.expenses_on.checked, currency: f.currency.value || "$" };
+}
+
+function renderPaymentsForm() {
+  const p = chosenPayments();
+  $("#currency-label").hidden = !p.expenses_on;
+  $("#both-note").hidden = !(p.rounds_on && p.expenses_on);
+}
+
 function renderShareControls() {
   $("#save-btn").textContent = state.share ? "Save changes" : "Save & share";
   $("#decides-note").textContent = state.share
-    ? "Who decides changes can be switched on the shared page."
+    ? "Who decides changes and the payment options can be switched on the shared page."
     : `When friends want changes, ${VOTING_LABELS[chosenVotingMode()]} (set when planning).`;
 }
 
@@ -633,7 +645,7 @@ async function saveCrawl() {
     } else {
       const saved = await api("/api/crawls", { method: "POST", body });
       info = await api(`/api/crawls/${encodeURIComponent(saved.id)}/share`, {
-        method: "POST", body: { voting_mode: chosenVotingMode() },
+        method: "POST", body: { voting_mode: chosenVotingMode(), ...chosenPayments() },
       });
       share = { crawl_id: saved.id, slug: info.slug, edit_token: info.edit_token };
       setShare(share);
@@ -1083,6 +1095,8 @@ $("#clear-btn").addEventListener("click", () => {
 $("#suggest-form").addEventListener("submit", runSuggest);
 $("#suggest-form").querySelectorAll("input[name=voting_mode]").forEach((r) => r.addEventListener("change", renderShareControls));
 $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
+for (const name of ["rounds_on", "expenses_on"]) $("#suggest-form")[name].addEventListener("change", renderPaymentsForm);
+renderPaymentsForm();
 {
   const f = $("#suggest-form");
   const savedStay = Number(localStorage.getItem(LS_STAY));
