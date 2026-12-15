@@ -168,6 +168,9 @@ def main() -> None:
     print(f"  {'Link only:':15} {base}/c/{slug}")
     print(f"\n  Map + directions (organiser): {base}/?crawl={crawl['id']}&share={slug}&edit={share['edit_token']}")
     print(f"  Join code: {share['join_code']}  (home page {base}/ -> Join a crawl)")
+    print(f"  Plan a new crawl: {base}/#plan  (try Where? -> Draw it on a map)")
+    print("\nOn the map + directions page: tap a white dot to add that bar, or drag a walk between")
+    print("two stops onto a dot (on a phone, press and hold the walk first).")
     print("\nOpen guest links in a private window: each browser remembers one person per crawl.")
     print(f"Database: {config.DB_PATH}")
 

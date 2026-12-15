@@ -41,6 +41,7 @@ const state = {
   drawnArea: null, // {type: "polygon", points} or {type: "circle", lat, lon, radius} drawn on the area map
   swap: null, // {index, options, kinds:Set, shown:[]}
   me: null, // {lat, lon} while "Show me" is on
+  nearby: [], // other bars near the crawl, as drawn on the map (index = dot)
   activeStep: null, // "leg:step" highlighted on the map
 };
 
@@ -172,6 +173,9 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
     if (el && !$("#tab-route").hidden) { el.scrollIntoView({ behavior: "smooth", block: "center" }); flash(el); }
     focusStop(i);
   },
+  onNearby: (i) => nearbyMenu(i),
+  onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
+  onEdgeMenu: (leg, x, y) => edgeMenu(leg, x, y),
   onExtra: (i) => {
     const li = $("#swap-list").children[i];
     if (li) { li.scrollIntoView({ behavior: "smooth", block: "center" }); flash(li); }
@@ -205,6 +209,7 @@ function drawCrawl({ refit = false } = {}) {
     estimated: state.route?.source === "estimate",
     end: state.crawl.end_leg ? { lat: state.crawl.end_leg.lat, lon: state.crawl.end_leg.lon, name: state.crawl.end_leg.name } : null,
     roads: state.roads,
+    nearby: state.nearby = nearbyBars(),
     extras: state.swap?.shown?.map((o, n) => ({ lat: o.bar.lat, lon: o.bar.lon, name: o.bar.name, top: n < state.swap.topCount })) || [],
     me: state.me,
     highlight,
@@ -232,6 +237,86 @@ async function loadRoads() {
     $("#crawl-map").classList.remove("loading");
   }
 }
+
+// ------------------------------------------------------------------ add bars from the map
+/** Other bars close to the crawl, shown as small dots you can add. */
+function nearbyBars() {
+  const stops = state.crawl.stops;
+  if (stops.length < 1 || state.swap || !state.bars.length) return [];
+  const inCrawl = new Set(stops.map((s) => s.bar_id));
+  const near = (b) => Math.min(...stops.map((s) => haversine(s.bar.lat, s.bar.lon, b.lat, b.lon)));
+  return state.bars.filter((b) => !inCrawl.has(b.id))
+    .map((b) => ({ b, d: near(b) })).filter((x) => x.d < 600)
+    .sort((x, y) => x.d - y.d).slice(0, 120).map((x) => ({ ...x.b }));
+}
+
+/** Extra walking (metres, straight line) if bar goes in at position pos. */
+function detour(bar, pos) {
+  const st = state.crawl.stops, a = st[pos - 1]?.bar, b = st[pos]?.bar;
+  const d = (p, q) => haversine(p.lat, p.lon, q.lat, q.lon);
+  if (a && b) return d(a, bar) + d(bar, b) - d(a, b);
+  return d(a || b, bar);
+}
+
+function insertStop(bar, pos) {
+  if (!bar || state.crawl.stops.some((s) => s.bar_id === bar.id)) return;
+  closeMapMenu();
+  state.crawl.stops.splice(pos, 0, { bar_id: bar.id, bar, stay_min: defaultStay() });
+  state.crawl.id = null;
+  setStatus(`Added ${bar.name} as stop ${pos + 1}.`, "info", 3000);
+  crawlChanged();
+}
+
+const stopName = (i) => state.crawl.stops[i]?.bar.name;
+const fmtExtra = (m) => (m < 40 ? "on the way" : `+${Math.max(1, Math.round((m * 1.3) / 80))} min walking`);
+
+function nearbyMenu(i) {
+  const bar = state.nearby[i];
+  const n = state.crawl.stops.length;
+  const options = Array.from({ length: n + 1 }, (_, pos) => ({ pos, extra: detour(bar, pos) })).sort((a, b) => a.extra - b.extra);
+  const label = (pos) => (pos === 0 ? `First, before ${stopName(0)}` : pos === n ? `Last, after ${stopName(n - 1)}` : `Between ${stopName(pos - 1)} and ${stopName(pos)}`);
+  showMapMenu(`Add ${bar.name}?`, `${kindLabel(bar.kind)}${bar.address ? " · " + bar.address : ""}`,
+    options.slice(0, 3).map((o) => ({ label: label(o.pos), sub: fmtExtra(o.extra), onClick: () => insertStop(bar, o.pos) })));
+}
+
+function edgeMenu(leg, x, y) {
+  const options = state.nearby.map((b) => ({ b, extra: detour(b, leg + 1) })).sort((a, b) => a.extra - b.extra).slice(0, 6);
+  showMapMenu(`Add a stop between ${stopName(leg)} and ${stopName(leg + 1)}`, options.length ? "Closest to this walk:" : "No other bars close by.",
+    options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => insertStop(o.b, leg + 1) })));
+}
+
+function showMapMenu(title, sub, items) {
+  closeMapMenu();
+  const menu = document.createElement("div");
+  menu.id = "map-menu";
+  menu.className = "map-menu";
+  menu.setAttribute("role", "dialog");
+  menu.innerHTML = `<div class="map-menu-head"><div><b>${esc(title)}</b><div class="muted small">${esc(sub)}</div></div><button type="button" class="ghost small" aria-label="Close">✕</button></div><ul></ul>`;
+  const ul = menu.querySelector("ul");
+  for (const it of items) {
+    const li = document.createElement("li");
+    li.innerHTML = `<button type="button"><span>${esc(it.label)}</span><span class="muted small">${esc(it.sub || "")}</span></button>`;
+    li.querySelector("button").onclick = it.onClick;
+    ul.appendChild(li);
+  }
+  menu.querySelector(".map-menu-head button").onclick = closeMapMenu;
+  document.body.appendChild(menu);
+  if (window.matchMedia("(min-width: 900px)").matches && lastPointer) {
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.min(window.innerWidth - r.width - 12, Math.max(12, lastPointer.x + 12))}px`;
+    menu.style.top = `${Math.min(window.innerHeight - r.height - 12, Math.max(12, lastPointer.y + 12))}px`;
+  }
+  setTimeout(() => document.addEventListener("pointerdown", outsideMenu), 0);
+}
+let lastPointer = null;
+document.addEventListener("pointerdown", (e) => { lastPointer = { x: e.clientX, y: e.clientY }; }, true);
+document.addEventListener("contextmenu", (e) => { lastPointer = { x: e.clientX, y: e.clientY }; }, true);
+function outsideMenu(e) { if (!e.target.closest("#map-menu")) closeMapMenu(); }
+function closeMapMenu() {
+  document.getElementById("map-menu")?.remove();
+  document.removeEventListener("pointerdown", outsideMenu);
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMapMenu(); });
 
 // "Show me": your position on the map, from this phone only. Nothing is sent anywhere.
 let watchId = null;
