@@ -938,7 +938,7 @@ function renderAreaHint(m = null) {
   const hint = $("#area-hint");
   if (m === "shape") hint.innerHTML = "Trace around the area with your finger or mouse. Let go to finish.";
   else if (m === "circle") hint.innerHTML = "Press in the middle of the area and drag outwards. Let go to finish.";
-  else if (state.drawnArea) hint.innerHTML = "<b>Area set.</b> Crawlr will only use bars inside it. Draw again to change it.";
+  else if (state.drawnArea) hint.innerHTML = "<b>Area set.</b> Only bars inside it are used. Draw again to change it.";
   else hint.innerHTML = "Drag to move the map; pinch or scroll to zoom. Then tap <b>Draw a shape</b> and trace your area, or <b>Circle</b> and drag out from the middle.";
 }
 
