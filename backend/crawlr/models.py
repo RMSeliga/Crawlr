@@ -86,6 +86,8 @@ class Prefs(BaseModel):
     area_lat: Optional[float] = None
     area_lon: Optional[float] = None
     area_radius_m: float = Field(1500, gt=0, le=20000)
+    # Or an area drawn on the map: [[lat, lon], ...], closed automatically. Wins over the circle.
+    area_polygon: Optional[list[list[float]]] = Field(None, min_length=3, max_length=500)
     start_lat: Optional[float] = None  # optional: start near this point
     start_lon: Optional[float] = None
     end: Optional[EndPref] = None  # optional: finish near a subway station or an address

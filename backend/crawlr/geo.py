@@ -32,6 +32,20 @@ def bbox_area_km2(south: float, west: float, north: float, east: float) -> float
     return height * width / 1e6
 
 
+def in_polygon(lat: float, lon: float, polygon: list[list[float]]) -> bool:
+    """Whether a point is inside a polygon of [lat, lon] points (ray casting; small areas,
+    so treating degrees as flat is fine)."""
+    inside = False
+    n = len(polygon)
+    for i in range(n):
+        (lat1, lon1), (lat2, lon2) = polygon[i][:2], polygon[(i + 1) % n][:2]
+        if (lat1 > lat) != (lat2 > lat):
+            cross = lon1 + (lat - lat1) * (lon2 - lon1) / (lat2 - lat1)
+            if lon < cross:
+                inside = not inside
+    return inside
+
+
 def parse_hhmm(value: str) -> int:
     """'20:30' -> minutes after midnight."""
     h, m = value.strip().split(":")

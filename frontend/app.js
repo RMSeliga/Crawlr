@@ -38,6 +38,7 @@ const state = {
   share: null, // set once this crawl has a link for friends; saves then update it in place
   endPick: null, // {kind, label, lat, lon} chosen under "Plan end destination"
   wherePick: null, // {label, lat, lon} typed under "Where?"
+  drawnArea: null, // {type: "polygon", points} or {type: "circle", lat, lon, radius} drawn on the area map
   swap: null, // {index, options, kinds:Set, shown:[]}
   me: null, // {lat, lon} while "Show me" is on
   activeStep: null, // "leg:step" highlighted on the map
@@ -144,7 +145,8 @@ async function loadCity(query) {
 }
 
 async function useCity(city) {
-  if (state.city?.id !== city.id) { state.wherePick = null; state.endPick = null; }
+  const changed = state.city?.id !== city.id;
+  if (changed) { state.wherePick = null; state.endPick = null; state.drawnArea = null; areaRoads.clear(); }
   state.city = city;
   localStorage.setItem(LS_CITY, city.id);
   $("#suggest-form").city.value = city.name;
@@ -152,6 +154,7 @@ async function useCity(city) {
   state.barsById = new Map(state.bars.map((b) => [b.id, b]));
   renderResults();
   renderKindChips();
+  if (changed && whereChoice() === "draw") openAreaPicker();
 }
 
 /** The city typed in the plan form, loading it first if it changed. */
@@ -679,7 +682,12 @@ async function runSuggest(ev) {
     prefs.stops = Number(f.stops.value);
     const where = whereChoice();
     const radius = Number(f.area_radius_m.value);
-    if (where === "city") {
+    if (where === "draw") {
+      const a = state.drawnArea;
+      if (!a) { setStatus("Draw your area on the map first (Draw a shape or Circle).", "error", 6000); return; }
+      if (a.type === "circle") Object.assign(prefs, { area_lat: a.lat, area_lon: a.lon, area_radius_m: Math.min(20000, Math.max(100, Math.round(a.radius))) });
+      else prefs.area_polygon = a.points.map(([lat, lon]) => [Math.round(lat * 1e6) / 1e6, Math.round(lon * 1e6) / 1e6]);
+    } else if (where === "city") {
       Object.assign(prefs, { area_lat: state.city.center_lat, area_lon: state.city.center_lon, area_radius_m: radius });
     } else if (where === "me") {
       let me;
@@ -720,6 +728,7 @@ function renderSuggestions() {
     return;
   }
   out.innerHTML = '<h2 class="section-title">Pick a crawl</h2>';
+  previews.length = 0;
   state.suggestions.forEach((sug, i) => {
     const card = document.createElement("div");
     card.className = "card suggestion";
@@ -731,10 +740,31 @@ function renderSuggestions() {
       ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
       <ul class="reasons">${sug.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
       <button type="button" class="primary use">Use this crawl</button>`;
-    CrawlMap.mini(card.querySelector(".sug-map"), sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon })), sug.end_leg);
     card.querySelector(".use").onclick = () => useSuggestion(i);
     out.appendChild(card);
+    const preview = CrawlMap.create(card.querySelector(".sug-map"), { interactive: false, label: `Map of option ${i + 1}` });
+    const stops = sug.stops.map((s) => ({ lat: s.bar.lat, lon: s.bar.lon, name: s.bar.name }));
+    const data = { stops, route: stops.map((s) => [s.lat, s.lon]), estimated: true, preview: true,
+      end: sug.end_leg ? { lat: sug.end_leg.lat, lon: sug.end_leg.lon, name: sug.end_leg.name } : null };
+    preview.update(data, { refit: true });
+    previews.push({ map: preview, data });
   });
+  loadPreviewRoads();
+}
+
+// Suggestion previews share one streets request for all options.
+const previews = [];
+async function loadPreviewRoads() {
+  const pts = state.suggestions.flatMap((sug) => [...sug.stops.map((s) => [s.bar.lat, s.bar.lon]), ...(sug.end_leg ? [[sug.end_leg.lat, sug.end_leg.lon]] : [])]);
+  if (!pts.length) return;
+  const [[s, w], [n, e]] = CrawlMap.bounds(pts, 400);
+  const mine = previews.slice();
+  try {
+    const roads = await api(`/api/map/roads?south=${s}&west=${w}&north=${n}&east=${e}`);
+    mine.forEach((p) => p.map.update({ ...p.data, roads }));
+  } catch (err) {
+    console.warn("preview streets failed", err); // e.g. options spread over a very big area: no streets
+  }
 }
 
 function useSuggestion(i) {
@@ -774,7 +804,57 @@ function findEndAddress() {
 
 function findWhere() {
   return lookUp($("#suggest-form").where_query.value.trim(), $("#where-found"), whereChoice() === "start" ? "Start at" : "Crawl around",
-    (p) => { state.wherePick = p; });
+    (p) => { state.wherePick = p; if (p && whereChoice() === "draw") openAreaPicker(); });
+}
+
+// ------------------------------------------------------------------ draw the area on a map
+let areaMap = null;
+const areaRoads = new Map(); // road id -> road, gathered as the map is moved around
+
+function areaFrame() {
+  const centre = state.wherePick || (state.city && { lat: state.city.center_lat, lon: state.city.center_lon });
+  return centre ? { lat: centre.lat, lon: centre.lon, radius: 1200 } : null;
+}
+
+function openAreaPicker() {
+  const frame = areaFrame();
+  if (!frame) return;
+  if (!areaMap) {
+    areaMap = CrawlMap.create($("#area-map"), {
+      label: "Map to draw the crawl area on",
+      onDraw: (area) => { state.drawnArea = area; setDrawMode(null); renderAreaHint(); },
+      onView: loadAreaRoads,
+    });
+  }
+  areaMap.update({ frame, bars: state.bars, area: state.drawnArea, roads: [...areaRoads.values()] }, { refit: true });
+}
+
+async function loadAreaRoads(box) {
+  const km2 = ((box.north - box.south) * 111.32) * ((box.east - box.west) * 111.32 * Math.cos(((box.north + box.south) / 2) * Math.PI / 180));
+  if (km2 > 30) return; // zoomed far out: just the bars, no streets
+  try {
+    const roads = await api(`/api/map/roads?south=${box.south}&west=${box.west}&north=${box.north}&east=${box.east}`);
+    const before = areaRoads.size;
+    for (const r of roads) areaRoads.set(r.id, r);
+    if (areaRoads.size > 12000) { const keep = roads.map((r) => [r.id, r]); areaRoads.clear(); keep.forEach(([k, v]) => areaRoads.set(k, v)); }
+    if (areaRoads.size !== before) areaMap.update({ roads: [...areaRoads.values()] });
+  } catch (err) {
+    console.warn("area streets failed", err);
+  }
+}
+
+function setDrawMode(m) {
+  areaMap?.setMode(m);
+  document.querySelectorAll("[data-draw]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.draw === m)));
+  renderAreaHint(m);
+}
+
+function renderAreaHint(m = null) {
+  const hint = $("#area-hint");
+  if (m === "shape") hint.innerHTML = "Trace around the area with your finger or mouse. Let go to finish.";
+  else if (m === "circle") hint.innerHTML = "Press in the middle of the area and drag outwards. Let go to finish.";
+  else if (state.drawnArea) hint.innerHTML = "<b>Area set.</b> Crawlr will only use bars inside it. Draw again to change it.";
+  else hint.innerHTML = "Drag to move the map; pinch or scroll to zoom. Then tap <b>Draw a shape</b> and trace your area, or <b>Circle</b> and drag out from the middle.";
 }
 
 // ------------------------------------------------------------------ swap a stop
@@ -930,7 +1010,10 @@ $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
   const syncWhere = () => {
     const v = whereChoice();
     $("#where-row").hidden = v === "city" || v === "me";
-    $("#radius-label").hidden = v === "start";
+    $("#radius-label").hidden = v === "start" || v === "draw";
+    $("#area-picker").hidden = v !== "draw";
+    f.where_query.placeholder = v === "draw" ? "Jump to a neighbourhood (optional)" : "e.g. Ossington or 100 Queen St W";
+    if (v === "draw") { if (state.city) openAreaPicker(); else ensureCity().then((c) => c && openAreaPicker()); }
     if (v === "city" || v === "me") $("#where-found").hidden = true;
   };
   f.querySelectorAll("input[name=where]").forEach((r) => r.addEventListener("change", syncWhere));
@@ -938,6 +1021,16 @@ $("#suggest-form").max_walk_min.addEventListener("change", renderStops);
   f.where_query.addEventListener("input", () => { state.wherePick = null; $("#where-found").hidden = true; });
   f.end_address.addEventListener("input", () => { state.endPick = null; $("#end-address-found").hidden = true; });
   $("#where-btn").addEventListener("click", findWhere);
+  document.querySelectorAll("[data-draw]").forEach((b) => b.addEventListener("click", () => {
+    setDrawMode(b.getAttribute("aria-pressed") === "true" ? null : b.dataset.draw);
+  }));
+  $("#area-clear").addEventListener("click", () => { state.drawnArea = null; setDrawMode(null); areaMap?.update({ area: null }); });
+  // The "?" next to Mix it up: tap or click to open, again or anywhere else to close.
+  document.querySelectorAll(".tip").forEach((tip) => {
+    const text = document.getElementById(tip.getAttribute("aria-controls"));
+    tip.addEventListener("click", (e) => { e.stopPropagation(); const open = text.hidden; text.hidden = !open; tip.setAttribute("aria-expanded", String(open)); });
+    document.addEventListener("click", (e) => { if (!text.hidden && e.target !== text && !text.contains(e.target)) { text.hidden = true; tip.setAttribute("aria-expanded", "false"); } });
+  });
   f.where_query.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findWhere(); } });
   f.end_address.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findEndAddress(); } });
 }
