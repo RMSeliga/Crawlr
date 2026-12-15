@@ -165,7 +165,7 @@ class OvertureRoads:
                 if len(line) >= 2:
                     roads.append(Road(id=f"{rid}" + (f"#{n}" if n else ""), name=name or "", cls=cls, coords=line))
         if rows and bad == len(rows):
-            raise RoadSourceError("Overture streets came back in a shape Crawlr can't read")
+            raise RoadSourceError("Overture streets came back in an unreadable format")
         log.info("Overture: %d streets in %s (%d unreadable)", len(roads), bbox, bad)
         return roads
 
