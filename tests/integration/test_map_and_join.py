@@ -89,3 +89,12 @@ def test_frontend_files_are_revalidated(client):
     # Otherwise a browser can keep an old stylesheet after an update.
     for path in ("/", "/static/styles.css", "/static/app.js"):
         assert client.get(path).headers["cache-control"] == "no-cache"
+
+
+def test_shared_page_uses_the_crawl_map_not_leaflet(client, city):
+    """Friends' page (/c/<slug>) draws the same SVG crawl map as the organiser's page."""
+    info = share(client, city)
+    page = client.get(f"/c/{info['slug']}").text
+    assert "/static/crawlmap.js" in page and "/static/directions.js" in page
+    assert "leaflet" not in page.lower()
+    assert 'id="locate-btn"' in page and 'id="live-directions"' in page

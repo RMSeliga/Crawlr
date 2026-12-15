@@ -58,7 +58,6 @@ const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
 const toHHMM = (min) => { const t = ((Math.round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
-const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.max(10, Math.round(m / 10) * 10)} m`);
 const defaultStay = () => Number($("#suggest-form")?.minutes_per_stop.value) || DEFAULT_STAY;
 
 function haversine(aLat, aLon, bLat, bLon) {
@@ -534,15 +533,9 @@ function renderDirections() {
   const times = schedule();
   const legs = state.route?.legs || [];
   const parts = [];
-  const stepList = (leg, li, toName) => (leg?.steps || []).map((st, si) => {
-    const text = st.maneuver === "arrive" ? `Arrive at ${toName}${st.modifier === "left" ? " on your left" : st.modifier === "right" ? " on your right" : ""}` : st.text;
-    const dist = st.maneuver !== "arrive" && st.distance_m ? `<span class="dist">${fmtDist(st.distance_m)}</span>` : "";
-    const key = `${li}:${si}`;
-    return `<li class="step${state.activeStep === key ? " active" : ""}" data-step="${key}" tabindex="0"><span class="arrow" aria-hidden="true">${arrowFor(st)}</span><span class="txt">${esc(text)}</span>${dist}</li>`;
-  }).join("");
   const legBlock = (leg, i, fallbackMin, toName) => {
     const mins = Math.max(1, Math.round(leg ? leg.walk_min : fallbackMin));
-    const steps = leg ? stepList(leg, i, esc(toName)) : '<li class="step muted">Finding the walking route…</li>';
+    const steps = leg ? stepsHtml(leg, i, toName, state.activeStep) : '<li class="step muted">Finding the walking route…</li>';
     return `<li class="dir-leg"><details ${leg ? "open" : ""}><summary>Walk ${mins} min${leg ? ` · ${fmtDist(leg.distance_m)}` : ""}</summary><ol class="steps">${steps}</ol></details></li>`;
   };
   stops.forEach((s, i) => {
@@ -558,20 +551,6 @@ function renderDirections() {
     parts.push('<li class="muted small">Street-by-street directions are unavailable right now (the free routing service didn\'t answer), so these are compass headings.</li>');
   }
   ol.innerHTML = parts.join("");
-}
-
-function arrowFor(st) {
-  if (st.maneuver === "depart") return "●";
-  if (st.maneuver === "arrive") return "■";
-  const m = st.modifier || "";
-  if (m.includes("uturn")) return "↶";
-  if (m.includes("sharp left")) return "↰";
-  if (m.includes("sharp right")) return "↱";
-  if (m.includes("slight left")) return "↖";
-  if (m.includes("slight right")) return "↗";
-  if (m.includes("left")) return "←";
-  if (m.includes("right")) return "→";
-  return "↑";
 }
 
 function onDirectionsClick(ev) {

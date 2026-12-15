@@ -254,31 +254,6 @@ details.more[open] summary { border-bottom: var(--bw) solid var(--ink); margin: 
 .swap-list .badge { display: inline-block; font-size: 0.72rem; font-weight: 800; background: var(--ink); color: var(--accent); border-radius: 4px; padding: 1px 6px; margin-right: 4px; text-transform: uppercase; }
 .swap-list li.miss .name { color: var(--muted); }
 
-/* ---- map ---- */
-.leaflet-container { font-family: var(--font); }
-.leaflet-bar { border: var(--bw) solid var(--ink) !important; border-radius: var(--r-sm) !important; box-shadow: var(--shadow-sm) !important; overflow: hidden; }
-.leaflet-bar a { color: var(--ink) !important; width: 34px !important; height: 34px !important; line-height: 32px !important; font-weight: 800; border-bottom: var(--bw) solid var(--ink) !important; }
-.leaflet-bar a:last-child { border-bottom: 0 !important; }
-.leaflet-popup-content-wrapper { border: var(--bw) solid var(--ink); border-radius: var(--radius); box-shadow: var(--shadow); }
-.leaflet-popup-tip { border: var(--bw) solid var(--ink); box-shadow: none; }
-.leaflet-popup-content { margin: 12px 14px; }
-.leaflet-popup-content button.primary, .leaflet-popup-content button.ghost { min-height: 36px; padding: 4px 12px; }
-.leaflet-control-attribution { font-size: 10px; }
-
-.stop-marker {
-  background: var(--accent); color: var(--ink); border: var(--bw) solid var(--ink); border-radius: 50%;
-  display: grid; place-items: center; font-weight: 800; font-size: 13px; box-shadow: var(--shadow-sm);
-}
-.stop-marker.preview { background: var(--pink); }
-.swap-marker {
-  background: #fff; color: var(--ink); border: var(--bw) solid var(--ink); border-radius: 50%;
-  display: grid; place-items: center; font-weight: 800; font-size: 11px; box-shadow: var(--shadow-sm);
-}
-.swap-marker.top { background: var(--accent); }
-.end-marker { font-size: 20px; line-height: 1; }
-.popup-name { font-weight: 800; }
-.popup-meta { color: var(--muted); font-size: 0.85rem; margin: 2px 0 8px; }
-
 /* =====================================================================
    Organiser app (index.html): home, plan and crawl screens.
    Mobile first; a two-column crawl view from 900px.
@@ -419,6 +394,11 @@ a.button.big.build-entry { background: var(--card); flex-direction: column; gap:
 .cm-end text { font-size: 10px; }
 .cm-me circle { fill: #2f80ff; stroke: #fff; stroke-width: 2.5; }
 .cm-me .cm-me-halo { fill: rgba(47, 128, 255, 0.18); stroke: none; animation: cm-pulse 2s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+.cm-person { cursor: pointer; }
+.cm-person circle { fill: var(--green); stroke: var(--ink); stroke-width: 2; }
+.cm-person.cm-person-me circle { fill: var(--blue); }
+.cm-person.cm-stale circle { fill: #cfc8b8; }
+.cm-person text { font-family: var(--font); font-weight: 800; font-size: 11px; fill: var(--ink); }
 @keyframes cm-pulse { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
 .cm-controls { position: absolute; right: 10px; top: 10px; z-index: 2; display: grid; border: var(--bw) solid var(--ink); border-radius: var(--r-sm); overflow: hidden; box-shadow: var(--shadow-sm); }
 .cm-controls button { width: 40px; height: 40px; border: 0; background: var(--card); font-weight: 800; font-size: 1.1rem; cursor: pointer; }
