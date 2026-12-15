@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+# Older kinds folded into one, so bars cached or saved before the merge still match.
+KIND_ALIASES = {"beer_bar": "craft_beer", "brewery": "craft_beer"}
 
 
 class Bar(BaseModel):
@@ -11,12 +14,17 @@ class Bar(BaseModel):
     name: str
     lat: float
     lon: float
-    kind: str = "bar"  # bar, pub, cocktail_bar, wine_bar, sports_bar, nightclub, brewery, ...
+    kind: str = "bar"  # bar, pub, cocktail_bar, wine_bar, sports_bar, nightclub, craft_beer, ...
     address: Optional[str] = None
     website: Optional[str] = None
     opening_hours: Optional[str] = None
     source: str = ""
     confidence: Optional[float] = None
+
+    @field_validator("kind")
+    @classmethod
+    def _fold_kind(cls, v: str) -> str:
+        return KIND_ALIASES.get(v, v)
 
 
 class BBox(BaseModel):
@@ -77,7 +85,11 @@ class Prefs(BaseModel):
     max_total_walk_min: Optional[float] = None
     kinds: Optional[list[str]] = None  # hard filter: only these kinds (None = any kind)
     vibes: Optional[list[str]] = None  # soft: kinds the user would like; they score higher
-    variety: float = Field(0.5, ge=0, le=1)  # 0 = keep one vibe, 1 = mix it up
+
+    @field_validator("kinds", "vibes")
+    @classmethod
+    def _fold_kinds(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        return None if v is None else list(dict.fromkeys(KIND_ALIASES.get(k, k) for k in v))
     start_time: str = "20:00"
     date: Optional[str] = None  # "YYYY-MM-DD" of the crawl, for opening hours; None = today
     minutes_per_stop: int = Field(30, ge=10, le=240)
