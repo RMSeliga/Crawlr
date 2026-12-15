@@ -59,9 +59,22 @@ class Crawl(BaseModel):
     title: str = "My bar crawl"
     city: Optional[str] = None  # city id
     start_time: str = "20:00"
+    date: Optional[str] = None  # "YYYY-MM-DD" the crawl starts on; None = not set yet
     stops: list[Stop] = Field(default_factory=list)
     total_walk_min: Optional[float] = None
     created_at: Optional[str] = None
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def _check_date(cls, v):
+        if v in (None, ""):
+            return None
+        from datetime import date
+
+        try:
+            return date.fromisoformat(str(v)).isoformat()
+        except ValueError:
+            raise ValueError("date must look like 2026-12-31") from None
 
 
 class EndPref(BaseModel):

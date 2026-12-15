@@ -35,7 +35,7 @@ const state = {
   barsById: new Map(),
   // stops: [{bar_id, bar, stay_min}]; origin is the screen it came from ("plan" or "build"),
   // which also says which form holds its sharing and payment settings.
-  crawl: { id: null, title: "", start_time: "20:00", stops: [], end_leg: null, origin: "plan" },
+  crawl: { id: null, title: "", date: null, start_time: "20:00", stops: [], end_leg: null, origin: "plan" },
   draft: [], // bars picked on the Build screen, in order
   route: null, // {legs, geometry, total_walk_min, source}; with an end destination it has one extra leg
   roads: [], // streets drawn on the crawl map
@@ -634,8 +634,8 @@ function switchTab(name) {
 }
 
 function persistCrawl() {
-  const { id, title, start_time, stops, end_leg, origin } = state.crawl;
-  localStorage.setItem(LS_CRAWL, JSON.stringify({ id, title, start_time, stops, end_leg, origin, city: state.city?.id }));
+  const { id, title, date, start_time, stops, end_leg, origin } = state.crawl;
+  localStorage.setItem(LS_CRAWL, JSON.stringify({ id, title, date, start_time, stops, end_leg, origin, city: state.city?.id }));
 }
 
 /** Convert to the API's Crawl shape (with arrive/leave times). */
@@ -647,6 +647,7 @@ function crawlForApi() {
     id: state.crawl.id,
     title: state.crawl.title || "My bar crawl",
     city: state.city?.id ?? null,
+    date: state.crawl.date || null,
     start_time: state.crawl.start_time,
     total_walk_min: legs.length ? Math.round(legs.reduce((sum, l) => sum + l.walk_min, 0) * 10) / 10 : null,
     stops: stops.map((s, i) => ({
@@ -760,7 +761,7 @@ function showShareBox(share, joinCode) {
     <div><b>Saved.</b> Send friends the link (no account needed):</div>
     <div class="share-link"><a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a></div>
     ${joinCode ? `<div>Or they can type this code under <b>Join a crawl</b>: <span class="join-code">${esc(joinCode)}</span></div>` : ""}
-    <div class="row wrap"><button class="primary" id="share-send" type="button">Send to friends</button><a class="ghost-link" href="${esc(url)}" target="_blank" rel="noopener">Open RSVP page</a></div>
+    <div class="row wrap"><button class="primary" id="share-send" type="button">Send to friends</button><a class="ghost-link" href="${esc(url)}" target="_blank" rel="noopener">Open RSVP page</a>${state.crawl.date ? `<a class="ghost-link" href="/c/${encodeURIComponent(share.slug)}/crawl.ics">Add to calendar</a>` : ""}</div>
     <details class="muted"><summary>Organiser link for your other devices (keep it private)</summary><div class="share-link">${esc(organiserUrl)}</div></details>
     ${isLocalOrigin(publicOrigin) ? '<div class="muted">This app is running on this computer only, so friends can\'t open the link. Start it with run-crawlr-public.bat to share it.</div>' : ""}`;
   box.querySelector("#share-send").onclick = async () => {
@@ -1155,8 +1156,10 @@ function useSuggestion(i) {
   const sug = state.suggestions[i];
   if (state.crawl.stops.length && !confirm("Replace your current crawl with this one?")) return;
   closeSwap();
-  state.crawl = { id: null, title: state.crawl.title, start_time: sug.stops[0]?.arrive_at || "20:00", stops: stopsFromApi(sug.stops), end_leg: sug.end_leg || null, origin: "plan" };
+  state.crawl = { id: null, title: state.crawl.title, date: $("#suggest-form").date.value || state.crawl.date || null,
+    start_time: sug.stops[0]?.arrive_at || "20:00", stops: stopsFromApi(sug.stops), end_leg: sug.end_leg || null, origin: "plan" };
   $("#start-time").value = state.crawl.start_time;
+  $("#crawl-date").value = state.crawl.date || "";
   switchTab("route");
   go("crawl");
   crawlChanged({ fit: true });
@@ -1608,6 +1611,7 @@ function showBuiltCrawl() {
     state.crawl = {
       id: null,
       title: current.origin === "build" ? current.title : "",
+      date: $("#build-form").date.value || current.date || null,
       start_time: $("#build-form").start_time.value || "20:00",
       stops: d.map((b) => ({ bar_id: b.id, bar: b, stay_min: (current.origin === "build" && keep(b.id)) || defaultStay() })),
       end_leg: null,
@@ -1617,6 +1621,7 @@ function showBuiltCrawl() {
     if (!state.share) $("#share").hidden = true;
     $("#crawl-title").value = state.crawl.title;
     $("#start-time").value = state.crawl.start_time;
+    $("#crawl-date").value = state.crawl.date || "";
   }
   renderShareControls();
   switchTab("route");
@@ -1634,13 +1639,14 @@ $("#locate-btn").addEventListener("click", toggleLocate);
 $("#bar-search").addEventListener("input", renderResults);
 $("#crawl-title").addEventListener("input", (e) => { state.crawl.title = e.target.value; state.crawl.id = null; persistCrawl(); });
 $("#start-time").addEventListener("change", (e) => { state.crawl.start_time = e.target.value || "20:00"; state.crawl.id = null; persistCrawl(); renderAll(); });
+$("#crawl-date").addEventListener("change", (e) => { state.crawl.date = e.target.value || null; state.crawl.id = null; persistCrawl(); });
 $("#save-btn").addEventListener("click", saveCrawl);
 $("#clear-btn").addEventListener("click", () => {
   if (state.crawl.stops.length && !confirm("Drop this crawl and plan a new one? A link you already shared keeps working.")) return;
   closeSwap();
   const back = state.crawl.origin === "build" ? "build" : "plan";
   if (back === "build") setDraft([]);
-  state.crawl = { id: null, title: "", start_time: state.crawl.start_time, stops: [], end_leg: null, origin: "plan" };
+  state.crawl = { id: null, title: "", date: state.crawl.date, start_time: state.crawl.start_time, stops: [], end_leg: null, origin: "plan" };
   state.roads = []; state.roadsKey = null;
   $("#crawl-title").value = "";
   $("#share").hidden = true;
@@ -1739,6 +1745,7 @@ async function init() {
     state.crawl = {
       id: saved.id || null,
       title: saved.title || "",
+      date: saved.date || null,
       start_time: saved.start_time || "20:00",
       stops: saved.stops?.[0]?.stay_min != null ? saved.stops.filter((s) => s.bar) : stopsFromApi(saved.stops || []),
       end_leg: saved.end_leg || null,
@@ -1746,6 +1753,7 @@ async function init() {
     };
     $("#crawl-title").value = state.crawl.title;
     $("#start-time").value = state.crawl.start_time;
+    $("#crawl-date").value = state.crawl.date || "";
   }
   try { state.draft = JSON.parse(localStorage.getItem(LS_DRAFT) || "[]").filter((b) => b?.id); } catch (_) { state.draft = []; }
   if (state.city) state.draft = state.draft.map((b) => state.barsById.get(b.id) || b);

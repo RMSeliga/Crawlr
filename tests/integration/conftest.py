@@ -50,6 +50,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "road_cache", RoadCache(tmp_path / "roads", NoRoads()))
     monkeypatch.setattr(app_module, "overview_cache", OverviewCache(tmp_path / "overview", NoOverview()))
     app_module.sharing.JOIN_LIMITER.reset()  # forget wrong join codes from earlier tests
+    app_module.limiter.reset()  # and every rate limit bucket
     return s
 
 

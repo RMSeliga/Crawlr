@@ -137,3 +137,12 @@ label.money input { min-width: 0; width: 100%; font-size: 16px; font-weight: 700
 .balances li { flex-wrap: wrap; }
 #balances-box summary { cursor: pointer; font-weight: 700; min-height: var(--tap); display: flex; align-items: center; }
 .rounds input.round-cost { width: 5.5em; min-height: 36px; font-size: 16px; padding: 4px 8px; }
+
+/* Add to calendar (only when the crawl has a date) */
+.calendar { margin: 4px 0 14px; }
+.calendar a {
+  display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 14px;
+  border: var(--bw) solid var(--ink); border-radius: var(--r-sm); background: var(--card);
+  box-shadow: var(--shadow-sm); color: var(--ink); font-weight: 700; text-decoration: none;
+}
+.calendar a:active { transform: translate(2px, 2px); box-shadow: none; }

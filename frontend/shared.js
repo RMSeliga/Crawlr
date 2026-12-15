@@ -220,6 +220,13 @@ document.addEventListener("click", onStepClick);
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest?.("[data-step]")) onStepClick(e); });
 
 // ------------------------------------------------------------------ render
+/** "2026-12-19" -> "Sat 19 Dec" (read as a calendar day, not shifted by time zone). */
+function niceDate(iso) {
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
 function render() {
   const { crawl, settings, counts, me, organiser } = view;
   $("#loading").hidden = true;
@@ -228,8 +235,11 @@ function render() {
   document.title = `${crawl.title || "Bar crawl"} · Crawlr`;
   const n = crawl.stops.length;
   const end = crawl.stops[n - 1]?.leave_at;
-  $("#summary").textContent = `Starts ${crawl.start_time}${end ? ` · ends about ${end}` : ""} · ${n} bar${n === 1 ? "" : "s"}`
+  const day = niceDate(crawl.date);
+  $("#summary").textContent = `${day ? `${day}, starts` : "Starts"} ${crawl.start_time}${end ? ` · ends about ${end}` : ""} · ${n} bar${n === 1 ? "" : "s"}`
     + (crawl.total_walk_min ? ` · about ${Math.round(crawl.total_walk_min)} min walking` : "");
+  $("#calendar").hidden = !crawl.date;
+  $("#calendar-link").href = `/c/${encodeURIComponent(slug)}/crawl.ics?v=${encodeURIComponent(view.updated_at)}`;
 
   // Organiser
   $("#organiser").hidden = !organiser;
