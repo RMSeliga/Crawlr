@@ -148,7 +148,7 @@ async function loadCity(query) {
 
 async function useCity(city) {
   const changed = state.city?.id !== city.id;
-  if (changed) { state.wherePick = null; state.endPick = null; state.drawnArea = null; areaRoads.clear(); }
+  if (changed) { state.wherePick = null; state.endPick = null; state.drawnArea = null; areaRoads.clear(); areaOverview = null; }
   state.city = city;
   localStorage.setItem(LS_CITY, city.id);
   $("#suggest-form").city.value = city.name;
@@ -156,7 +156,21 @@ async function useCity(city) {
   state.barsById = new Map(state.bars.map((b) => [b.id, b]));
   renderResults();
   renderKindChips();
+  loadOverview(city); // warms the city map (and the "where is this" names on suggestions)
   if (changed && whereChoice() === "draw") openAreaPicker();
+}
+
+/** Major roads, water and neighbourhood names for the whole city (one request per city). */
+const overviews = new Map(); // city id -> Promise
+function loadOverview(city) {
+  if (!overviews.has(city.id)) {
+    overviews.set(city.id, api(`/api/cities/${encodeURIComponent(city.id)}/overview`).catch((err) => {
+      console.warn("city overview failed", err);
+      overviews.delete(city.id); // try again next time
+      return null;
+    }));
+  }
+  return overviews.get(city.id);
 }
 
 /** The city typed in the plan form, loading it first if it changed. */
@@ -955,6 +969,7 @@ function renderSuggestions() {
     const walk = sug.stops.reduce((sum, s) => sum + (s.walk_min_from_prev || 0), 0);
     card.innerHTML = `
       <div class="sug-head"><h4>Option ${i + 1}</h4><span class="muted">${sug.stops.length} bars · ~${Math.round(walk)} min walking</span></div>
+      ${sug.where ? `<p class="sug-where">${esc(sug.where)}</p>` : ""}
       <div class="sug-map"></div>
       <ol>${sug.stops.map((s) => `<li><b>${esc(s.bar.name)}</b> <span class="muted">${esc(kindLabel(s.bar.kind))} · ${s.arrive_at}${s.walk_min_from_prev != null ? ` · 🚶 ~${Math.max(1, Math.round(s.walk_min_from_prev))} min` : ""}</span></li>`).join("")}</ol>
       ${sug.end_leg ? `<p class="end-leg">🏁 Then about ${Math.max(1, Math.round(sug.end_leg.walk_min))} min walk to ${esc(sug.end_leg.name)}</p>` : ""}
@@ -1046,7 +1061,25 @@ function openAreaPicker() {
       onView: loadAreaRoads,
     });
   }
-  areaMap.update({ frame, bars: state.bars, area: state.drawnArea, roads: [...areaRoads.values()] }, { refit: true });
+  const b = state.city.bbox;
+  const cityWidth = (b.east - b.west) * 111320 * Math.cos(((b.north + b.south) / 2) * Math.PI / 180);
+  areaMap.update({ frame, bars: state.bars, area: state.drawnArea, roads: areaRoadList(), maxView: cityWidth * 1.2 }, { refit: true });
+  const city = state.city;
+  $("#area-map").classList.add("cm-loading-city");
+  loadOverview(city).then((ov) => {
+    $("#area-map").classList.remove("cm-loading-city");
+    if (!ov || state.city !== city) return;
+    areaOverview = ov;
+    areaMap.update({ roads: areaRoadList(), water: ov.water, places: ov.places });
+  });
+}
+
+let areaOverview = null;
+/** The city's major roads plus any detailed streets loaded for the current view. */
+function areaRoadList() {
+  const all = new Map((areaOverview?.roads || []).map((r) => [r.id, r]));
+  for (const [id, r] of areaRoads) all.set(id, r);
+  return [...all.values()];
 }
 
 async function loadAreaRoads(box) {
@@ -1057,7 +1090,7 @@ async function loadAreaRoads(box) {
     const before = areaRoads.size;
     for (const r of roads) areaRoads.set(r.id, r);
     if (areaRoads.size > 12000) { const keep = roads.map((r) => [r.id, r]); areaRoads.clear(); keep.forEach(([k, v]) => areaRoads.set(k, v)); }
-    if (areaRoads.size !== before) areaMap.update({ roads: [...areaRoads.values()] });
+    if (areaRoads.size !== before) areaMap.update({ roads: areaRoadList() });
   } catch (err) {
     console.warn("area streets failed", err);
   }

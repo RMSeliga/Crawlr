@@ -22,6 +22,7 @@ OSRM_FOOT_URL = os.environ.get(
 # "none" (route only).
 ROAD_SOURCE = os.environ.get("CRAWLR_ROAD_SOURCE", "overture")
 ROADS_DIR = DATA_DIR / "roads"
+OVERVIEW_DIR = DATA_DIR / "overview"
 
 # Bars of a city are re-pulled when the cached copy is older than this.
 CITY_REFRESH_DAYS = int(os.environ.get("CRAWLR_CITY_REFRESH_DAYS", "7"))
