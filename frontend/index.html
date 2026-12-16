@@ -27,7 +27,7 @@
     <!-- HOME: plan or join ---------------------------------------------------- -->
     <section class="screen home" id="screen-home" aria-labelledby="home-title">
       <h1 id="home-title">Bar crawls, planned in a minute.</h1>
-      <p class="lede">Pick an area and a vibe. Get bars a short walk apart, with the route drawn for you.</p>
+      <p class="lede">Pick an area and the types of bar. Get bars a short walk apart, with the route drawn for you.</p>
       <a class="button primary big" href="#plan" id="home-plan">Plan a crawl</a>
       <a class="button big build-entry" href="#build" id="home-build">Build your own<span>Already know your bars? Search and add them.</span></a>
 
@@ -90,11 +90,11 @@
           <label>Start time <input name="start_time" type="time" value="20:00"></label>
         </div>
         <fieldset>
-          <legend>Vibe (none ticked = anything)</legend>
-          <div class="label-row"><span class="muted">What the kinds mean</span>
-            <button type="button" class="tip" aria-expanded="false" aria-controls="vibe-tip" aria-label="What do the bar kinds mean?">?</button></div>
+          <legend>Bar type (none ticked = any)</legend>
+          <div class="label-row"><span class="muted">What the types mean</span>
+            <button type="button" class="tip" aria-expanded="false" aria-controls="vibe-tip" aria-label="What do the bar types mean?">?</button></div>
           <div id="vibe-tip" class="tip-text" role="note" hidden></div>
-          <div id="kind-chips" class="chips"><span class="muted">Bar kinds show once the city is loaded.</span></div>
+          <div id="kind-chips" class="chips"><span class="muted">Bar types show once the city is loaded.</span></div>
           <div id="vibe-split" class="split-wrap" hidden>
             <p class="muted split-help">Drag the dividers to set how much of each.</p>
             <div class="split" id="split-bar"></div>
@@ -198,7 +198,7 @@
             <label>Start time <input id="start-time" type="time" value="20:00"></label>
           </div>
           <div id="totals" class="totals" hidden></div>
-          <p class="muted small map-tip">Coloured dots on the map are other bars nearby; use Nearby bars on the map to pick which kinds show. Tap a dot to see the bar and add it, or drag a walk between two stops onto it (on a phone, press and hold the walk first). Right-click or hold a walk for a list, and a stop to remove it.</p>
+          <p class="muted small map-tip">Coloured dots on the map are other bars nearby; use Nearby bars on the map to pick which types show. Tap a dot to see the bar and add it, or drag a walk between two stops onto it (on a phone, press and hold the walk first). Right-click or hold a walk for a list, and a stop to remove it.</p>
 
           <nav class="tabs" role="tablist">
             <button class="tab active" data-tab="route" role="tab" type="button">Directions</button>

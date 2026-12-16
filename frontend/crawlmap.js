@@ -444,6 +444,12 @@ const CrawlMap = (() => {
     // is split like a pie by the bars' kind colours. Tapping it lists its bars; dragging a
     // walk over it spreads its bars out in a ring so one can be picked.
     const NEAR_R = 7, NEAR_STEP = 2.5, NEAR_MAX = 19; // screen px
+    const NEAR_FAR = 2.5; // metres per pixel: zoomed out further than this, nearby bars hide
+    const nearHint = document.createElement("div");
+    nearHint.className = "cm-near-hint";
+    nearHint.hidden = true;
+    nearHint.textContent = "Zoom in to see other bars nearby";
+    container.appendChild(nearHint);
     const clusterR = (n) => Math.min(NEAR_MAX, NEAR_R + NEAR_STEP * (n - 1));
     let clusters = []; // {x, y (map metres), members: [nearby index]}
     let nearPos = []; // where each bar drawn on its own sits (map metres)
@@ -482,6 +488,8 @@ const CrawlMap = (() => {
       for (const i of members) { const c = data.nearby[i].color || "#fff"; counts.set(c, (counts.get(c) || 0) + 1); }
       const parts = [...counts].sort((a, b) => b[1] - a[1]);
       if (parts.length === 1) return `<circle r="${r}" style="fill:${parts[0][0]}"/>`;
+      // Past 3 kinds a pie is too busy: show how many bars instead.
+      if (parts.length > 3) return `<circle class="cm-count" r="${r}"/><text dy="0.35em" text-anchor="middle">${members.length}</text>`;
       let a0 = -Math.PI / 2, html = "";
       for (const [color, n] of parts) {
         const a1 = a0 + (n / members.length) * 2 * Math.PI;
@@ -496,9 +504,10 @@ const CrawlMap = (() => {
       const nb = data.nearby || [];
       nearPos = [];
       clusters = [];
-      if (!nb.length || !origin) return;
       const s = view ? 1 / pxPerM() : 1;
       nearScale = s;
+      nearHint.hidden = !nb.length || s <= NEAR_FAR;
+      if (!nb.length || !origin || s > NEAR_FAR) return;
       layoutNearby(s);
       const first = gMarks.firstChild;
       const put = (tag, attrs, html, onClick, title) => {

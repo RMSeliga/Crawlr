@@ -30,7 +30,7 @@ def test_split_shapes_the_crawl():
     sugs = suggest_crawls(bars, prefs)
     assert sugs
     assert kinds_of(sugs[0], bars) == Counter({"pub": 2, "wine_bar": 1, "craft_beer": 1})
-    assert "4 of 4 stops follow your vibe split" in sugs[0].reasons
+    assert "4 of 4 stops follow your bar type split" in sugs[0].reasons
 
 
 def test_without_a_split_the_higher_rated_kind_wins():
@@ -53,4 +53,4 @@ def test_weights_still_count_with_more_kinds_than_stops():
     shares = {"pub": 0.4, "wine_bar": 0.3, "craft_beer": 0.2, "lounge": 0.05, "cocktail_bar": 0.05}
     sugs = suggest_crawls(bars, Prefs(stops=3, max_walk_min=8, vibe_shares=shares))
     assert kinds_of(sugs[0], bars) == Counter({"pub": 1, "wine_bar": 1, "craft_beer": 1})
-    assert "Kinds picked to match your vibe split as closely as the stops allow" in sugs[0].reasons
+    assert "Bar types picked to match your split as closely as the stops allow" in sugs[0].reasons

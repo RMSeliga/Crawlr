@@ -379,12 +379,12 @@ def _to_suggestion(ctx: _Ctx, order: list[int], walks: list[float], score: float
     reasons = [f"{n} bars, longest walk about {math.ceil(max(walks))} min (your limit: {p.max_walk_min:g})"]
     if ctx.target:
         if len(ctx.target) <= n and all(abs(v - round(v)) < 1e-9 for v in ctx.target.values()):
-            reasons.append(f"{n - round(ctx.shortfall(order))} of {n} stops follow your vibe split")
+            reasons.append(f"{n - round(ctx.shortfall(order))} of {n} stops follow your bar type split")
         else:
-            reasons.append("Kinds picked to match your vibe split as closely as the stops allow")
+            reasons.append("Bar types picked to match your split as closely as the stops allow")
     elif p.vibes:
         hits = sum(pool[i].kind in p.vibes for i in order)
-        reasons.append(f"{hits} of {n} match your vibe")
+        reasons.append(f"{hits} of {n} match your bar types")
     reasons.append(f"About {math.ceil(total)} min of walking in total")
     reasons.append("Mix of " + ", ".join(k.replace("_", " ") for k in kinds))
     if p.area_polygon:

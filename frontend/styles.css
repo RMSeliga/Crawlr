@@ -587,3 +587,7 @@ li.stop.dragging { z-index: 5; box-shadow: var(--shadow); background: var(--tint
 .cm-cluster circle { stroke: var(--ink); stroke-width: 2; }
 .cm-cluster .cm-cluster-rim { fill: none; }
 .cm-fan { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; fill: none; }
+.cm-cluster .cm-count { fill: var(--card); }
+.cm-cluster text { font-family: var(--font); font-weight: 800; font-size: 12px; fill: var(--ink); pointer-events: none; }
+.cm-near-hint { position: absolute; left: 8px; bottom: 8px; z-index: 2; padding: 2px 8px; font-size: 0.75rem; font-weight: 600; background: var(--card); border: var(--bw) solid var(--ink); border-radius: 4px; pointer-events: none; }
+.crawl-map-wrap .cm-near-hint { bottom: 56px; }

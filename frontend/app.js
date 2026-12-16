@@ -50,7 +50,7 @@ const state = {
   me: null, // {lat, lon} while "Show me" is on
   nearby: [], // other bars near the crawl, as drawn on the map (index = dot)
   nearbyHidden: new Set(), // kinds left off the map by the nearby filter (map view only, not the planner)
-  previewHidden: new Set(), // kinds left off the plan previews: at first every kind the plan's vibes leave out
+  previewHidden: new Set(), // kinds left off the plan previews: at first every type the plan's bar types leave out
   activeStep: null, // "leg:step" highlighted on the map
 };
 
@@ -286,12 +286,12 @@ function shownNearby() {
 
 /** A "Nearby bars" button and its kind chips, over a map (the crawl map and each plan
     preview have one). Only kinds that have a bar nearby get a chip; which kinds are hidden
-    is shared by every map, and the planner's own vibe choice is untouched. */
+    is shared by every map, and the planner's own bar type choice is untouched. */
 function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
   box.classList.add("nearby-filter");
   box.hidden = true;
   box.innerHTML = `<button type="button" class="ghost small nearby-btn" aria-expanded="false">Nearby bars</button>
-    <div class="nearby-panel" role="group" aria-label="Kinds of nearby bars to show" hidden>
+    <div class="nearby-panel" role="group" aria-label="Types of nearby bars to show" hidden>
       <div class="nearby-panel-head"><b>Show nearby</b>
         <span class="nearby-panel-actions"><button type="button" class="ghost small" data-all="on">All</button><button type="button" class="ghost small" data-all="off">None</button></span></div>
       <div class="chips"></div>
@@ -312,7 +312,7 @@ function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
       box.hidden = !kinds.length;
       if (!kinds.length) toggleNearbyPanel(box, false);
       const off = kinds.filter((k) => hidden().has(k)).length;
-      btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} kinds` : "Nearby bars";
+      btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} types` : "Nearby bars";
       btn.classList.toggle("filtered", off > 0);
       chips.innerHTML = "";
       for (const k of kinds) {
@@ -409,7 +409,7 @@ function clusterMenu(stopBars, bars, add) {
 /** The nearby bars that add the least walking to one walk between two stops. */
 function edgeMenu(stopBars, nearby, leg, add, filtered = false) {
   const options = nearby.map((b) => ({ b, extra: detour(stopBars, b, leg + 1) })).sort((a, b) => a.extra - b.extra).slice(0, 6);
-  showMapMenu(`Add a stop between ${stopBars[leg]?.name} and ${stopBars[leg + 1]?.name}`, options.length ? "Closest to this walk:" : filtered ? "No bars of the kinds shown close by." : "No other bars close by.",
+  showMapMenu(`Add a stop between ${stopBars[leg]?.name} and ${stopBars[leg + 1]?.name}`, options.length ? "Closest to this walk:" : filtered ? "No bars of the types shown close by." : "No other bars close by.",
     options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => add(o.b, leg + 1) })));
 }
 
@@ -985,7 +985,7 @@ function renderKindChips() {
     label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); };
     box.appendChild(label);
   }
-  // The "?" next to Vibe lists what each shown kind means (works on tap, so phones get it too).
+  // The "?" next to Bar type lists what each shown kind means (works on tap, so phones get it too).
   $("#vibe-tip").innerHTML = '<dl class="kind-help">' + shown.map((k) =>
     `<dt><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}</dt><dd>${esc(KINDS[k].desc)}</dd>`).join("") + "</dl>";
   renderSplit();
@@ -1038,7 +1038,7 @@ function renderSplit() {
   const usable = ticked.length >= 2 && ticked.length <= SPLIT_MAX;
   wrap.hidden = !usable;
   note.hidden = ticked.length <= SPLIT_MAX;
-  note.textContent = `Tick up to ${SPLIT_MAX} kinds to set how much of each. With ${ticked.length}, the stops come from these in any mix.`;
+  note.textContent = `Tick up to ${SPLIT_MAX} types to set how much of each. With ${ticked.length}, the stops come from these in any mix.`;
   if (!usable) { split.kinds = []; return; }
   const same = ticked.length === split.kinds.length && ticked.every((k) => split.kinds.includes(k));
   if (!same) evenSplit(ticked);
@@ -1189,7 +1189,7 @@ async function runSuggest(ev) {
     out.scrollIntoView({ behavior: "smooth", block: "start" });
     try {
       state.suggestions = await api("/api/suggest", { method: "POST", body: { city_id: state.city.id, prefs } });
-      // Previews show the kinds picked as vibes at first; their Nearby bars chips can widen that.
+      // Previews show the bar types picked in the plan at first; their Nearby bars chips can widen that.
       const vibes = new Set((prefs.kinds || []).map(kindKey));
       state.previewHidden = new Set(vibes.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !vibes.has(k)) : []);
     } catch (e) {
@@ -1206,7 +1206,7 @@ function renderSuggestions() {
   const out = $("#suggestions");
   previews.length = 0;
   if (!state.suggestions.length) {
-    out.innerHTML = '<p class="muted">No crawl fits those limits here. Try a longer max walk, fewer bars, a bigger area, more kinds, or a different end destination.</p>';
+    out.innerHTML = '<p class="muted">No crawl fits those limits here. Try a longer max walk, fewer bars, a bigger area, more bar types, or a different end destination.</p>';
     return;
   }
   out.innerHTML = '<h2 class="section-title">Pick a crawl</h2>';
