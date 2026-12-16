@@ -1201,7 +1201,8 @@ async function runSuggest(ev) {
 }
 
 /** The plan previews show the bar types ticked in the plan form, following the ticks as they
-    change; each preview's Nearby bars chips can still widen that until the next tick. */
+    change; each preview's Nearby bars chips can still widen that until the next tick. Picking a
+    crawl copies this onto the crawl map's own filter. */
 function syncPreviewTypes({ redraw = true } = {}) {
   const ticked = new Set([...document.querySelectorAll("#kind-chips input:checked")].map((i) => kindKey(i.value)));
   state.previewHidden = new Set(ticked.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !ticked.has(k)) : []);
@@ -1372,6 +1373,9 @@ function useSuggestion(i) {
   const sug = state.suggestions[i];
   if (state.crawl.stops.length && !confirm("Replace your current crawl with this one?")) return;
   closeSwap();
+  // The crawl map starts with the same bar types the previews were showing.
+  state.nearbyHidden.clear();
+  setKindsHidden([...state.previewHidden], true);
   state.crawl = { id: null, title: state.crawl.title, date: $("#suggest-form").date.value || state.crawl.date || null,
     start_time: sug.stops[0]?.arrive_at || "20:00", stops: stopsFromApi(sug.stops), end_leg: sug.end_leg || null, origin: "plan" };
   $("#start-time").value = state.crawl.start_time;
