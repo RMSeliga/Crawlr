@@ -54,7 +54,7 @@ def test_matching_vibe_beats_a_closer_bar():
     ]
     best = suggest_crawls(bars, Prefs(stops=2, max_walk_min=8, vibes=["cocktail_bar"]))[0]
     assert {st.bar_id for st in best.stops} == {"b0", "b2"}
-    assert any("match your vibe" in r for r in best.reasons)
+    assert any("match your bar types" in r for r in best.reasons)
 
 
 def test_strict_kinds_still_filter():

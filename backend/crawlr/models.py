@@ -126,7 +126,7 @@ class Prefs(BaseModel):
         out: dict[str, float] = {}
         for k, share in v.items():
             if share < 0 or share != share:
-                raise ValueError("vibe shares must be zero or more")
+                raise ValueError("bar type shares must be zero or more")
             out[normalize_kind(k)] = out.get(normalize_kind(k), 0.0) + share
         total = sum(out.values())
         if total <= 0:

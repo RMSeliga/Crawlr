@@ -50,6 +50,7 @@ const state = {
   me: null, // {lat, lon} while "Show me" is on
   nearby: [], // other bars near the crawl, as drawn on the map (index = dot)
   nearbyHidden: new Set(), // kinds left off the map by the nearby filter (map view only, not the planner)
+  previewHidden: new Set(), // kinds left off the plan previews: at first every type the plan's bar types leave out
   activeStep: null, // "leg:step" highlighted on the map
 };
 
@@ -198,6 +199,7 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
   },
   onNearby: (i) => barInfo(crawlBars(), state.nearby[i], insertStop),
   onStopRemove: (i) => removeStop(i),
+  onNearbyCluster: (members) => clusterMenu(crawlBars(), members.map((i) => state.nearby[i]), insertStop),
   onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
   onEdgeMenu: (leg) => edgeMenu(crawlBars(), state.nearby, leg, insertStop, nearbyBars().length > 0),
   onExtra: (i) => {
@@ -284,12 +286,12 @@ function shownNearby() {
 
 /** A "Nearby bars" button and its kind chips, over a map (the crawl map and each plan
     preview have one). Only kinds that have a bar nearby get a chip; which kinds are hidden
-    is shared by every map, and the planner's own vibe choice is untouched. */
-function makeNearbyFilter(box) {
+    is shared by every map, and the planner's own bar type choice is untouched. */
+function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
   box.classList.add("nearby-filter");
   box.hidden = true;
   box.innerHTML = `<button type="button" class="ghost small nearby-btn" aria-expanded="false">Nearby bars</button>
-    <div class="nearby-panel" role="group" aria-label="Kinds of nearby bars to show" hidden>
+    <div class="nearby-panel" role="group" aria-label="Types of nearby bars to show" hidden>
       <div class="nearby-panel-head"><b>Show nearby</b>
         <span class="nearby-panel-actions"><button type="button" class="ghost small" data-all="on">All</button><button type="button" class="ghost small" data-all="off">None</button></span></div>
       <div class="chips"></div>
@@ -299,7 +301,7 @@ function makeNearbyFilter(box) {
   btn.onclick = () => toggleNearbyPanel(box, panel.hidden);
   panel.addEventListener("click", (e) => {
     const all = e.target.closest("[data-all]")?.dataset.all;
-    if (all) setKindsHidden(kinds, all === "off");
+    if (all) setKindsHidden(kinds, all === "off", hidden());
   });
   return {
     /** Redraws the chips for these bars and returns the ones to show. */
@@ -309,28 +311,29 @@ function makeNearbyFilter(box) {
       kinds = [...Object.keys(KINDS).filter((k) => counts.has(k)), ...[...counts.keys()].filter((k) => !KINDS[k])];
       box.hidden = !kinds.length;
       if (!kinds.length) toggleNearbyPanel(box, false);
-      const off = kinds.filter((k) => state.nearbyHidden.has(k)).length;
-      btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} kinds` : "Nearby bars";
+      const off = kinds.filter((k) => hidden().has(k)).length;
+      btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} types` : "Nearby bars";
       btn.classList.toggle("filtered", off > 0);
       chips.innerHTML = "";
       for (const k of kinds) {
-        const on = !state.nearbyHidden.has(k);
+        const on = !hidden().has(k);
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = "chip" + (on ? " on" : "");
         chip.setAttribute("aria-pressed", on);
         chip.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}<span class="count">${counts.get(k)}</span>`;
-        chip.onclick = () => setKindsHidden([k], on);
+        chip.onclick = () => setKindsHidden([k], on, hidden());
         chips.appendChild(chip);
       }
-      return all.filter((b) => !state.nearbyHidden.has(kindKey(b.kind)));
+      return all.filter((b) => !hidden().has(kindKey(b.kind)));
     },
   };
 }
 
-function setKindsHidden(kinds, hide) {
-  for (const k of kinds) if (hide) state.nearbyHidden.add(k); else state.nearbyHidden.delete(k);
-  try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...state.nearbyHidden])); } catch { /* private mode */ }
+/** hidden: the crawl map's kinds (kept between visits) or the plan previews' (state.previewHidden). */
+function setKindsHidden(kinds, hide, hidden = state.nearbyHidden) {
+  for (const k of kinds) if (hide) hidden.add(k); else hidden.delete(k);
+  if (hidden === state.nearbyHidden) try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...hidden])); } catch { /* private mode */ }
   closeMapMenu();
   drawCrawl();
   previews.forEach((_, i) => drawSuggestion(i));
@@ -396,10 +399,17 @@ function barInfo(stopBars, bar, add) {
     { body: `<div class="bar-info">${rows}</div>`, dot: kindColor(bar.kind) });
 }
 
+/** Several nearby bars drawn as one dot: pick one to see it. */
+function clusterMenu(stopBars, bars, add) {
+  const kinds = [...new Set(bars.map((b) => kindLabel(b.kind)))];
+  showMapMenu(`${bars.length} bars here`, kinds.join(" · "),
+    bars.map((b) => ({ label: b.name, sub: `${kindLabel(b.kind)} · ${fmtExtra(Math.min(...Array.from({ length: stopBars.length + 1 }, (_, pos) => detour(stopBars, b, pos))))}`, onClick: () => barInfo(stopBars, b, add) })));
+}
+
 /** The nearby bars that add the least walking to one walk between two stops. */
 function edgeMenu(stopBars, nearby, leg, add, filtered = false) {
   const options = nearby.map((b) => ({ b, extra: detour(stopBars, b, leg + 1) })).sort((a, b) => a.extra - b.extra).slice(0, 6);
-  showMapMenu(`Add a stop between ${stopBars[leg]?.name} and ${stopBars[leg + 1]?.name}`, options.length ? "Closest to this walk:" : filtered ? "No bars of the kinds shown close by." : "No other bars close by.",
+  showMapMenu(`Add a stop between ${stopBars[leg]?.name} and ${stopBars[leg + 1]?.name}`, options.length ? "Closest to this walk:" : filtered ? "No bars of the types shown close by." : "No other bars close by.",
     options.map((o) => ({ label: o.b.name, sub: `${kindLabel(o.b.kind)} · ${fmtExtra(o.extra)}`, onClick: () => add(o.b, leg + 1) })));
 }
 
@@ -972,10 +982,10 @@ function renderKindChips() {
     label.className = "chip" + (ticked.has(k) ? " on" : "");
     label.title = KINDS[k].desc; // hover help on desktop; phones use the "?" list
     label.innerHTML = `<input type="checkbox" value="${k}" ${ticked.has(k) ? "checked" : ""}><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}`;
-    label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); };
+    label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); syncPreviewTypes(); };
     box.appendChild(label);
   }
-  // The "?" next to Vibe lists what each shown kind means (works on tap, so phones get it too).
+  // The "?" next to Bar type lists what each shown kind means (works on tap, so phones get it too).
   $("#vibe-tip").innerHTML = '<dl class="kind-help">' + shown.map((k) =>
     `<dt><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}</dt><dd>${esc(KINDS[k].desc)}</dd>`).join("") + "</dl>";
   renderSplit();
@@ -1028,7 +1038,7 @@ function renderSplit() {
   const usable = ticked.length >= 2 && ticked.length <= SPLIT_MAX;
   wrap.hidden = !usable;
   note.hidden = ticked.length <= SPLIT_MAX;
-  note.textContent = `Tick up to ${SPLIT_MAX} kinds to set how much of each. With ${ticked.length}, the stops come from these in any mix.`;
+  note.textContent = `Tick up to ${SPLIT_MAX} types to set how much of each. With ${ticked.length}, the stops come from these in any mix.`;
   if (!usable) { split.kinds = []; return; }
   const same = ticked.length === split.kinds.length && ticked.every((k) => split.kinds.includes(k));
   if (!same) evenSplit(ticked);
@@ -1183,17 +1193,26 @@ async function runSuggest(ev) {
       out.innerHTML = `<p class="status error">${esc(e.message)}</p>`;
       return;
     }
+    syncPreviewTypes({ redraw: false });
     renderSuggestions();
   } finally {
     submit.disabled = false;
   }
 }
 
+/** The plan previews show the bar types ticked in the plan form, following the ticks as they
+    change; each preview's Nearby bars chips can still widen that until the next tick. */
+function syncPreviewTypes({ redraw = true } = {}) {
+  const ticked = new Set([...document.querySelectorAll("#kind-chips input:checked")].map((i) => kindKey(i.value)));
+  state.previewHidden = new Set(ticked.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !ticked.has(k)) : []);
+  if (redraw) previews.forEach((_, i) => drawSuggestion(i));
+}
+
 function renderSuggestions() {
   const out = $("#suggestions");
   previews.length = 0;
   if (!state.suggestions.length) {
-    out.innerHTML = '<p class="muted">No crawl fits those limits here. Try a longer max walk, fewer bars, a bigger area, more kinds, or a different end destination.</p>';
+    out.innerHTML = '<p class="muted">No crawl fits those limits here. Try a longer max walk, fewer bars, a bigger area, more bar types, or a different end destination.</p>';
     return;
   }
   out.innerHTML = '<h2 class="section-title">Pick a crawl</h2>';
@@ -1211,7 +1230,7 @@ function renderSuggestions() {
     out.appendChild(card);
     // The preview is a small map in a scrolling list, so it doesn't pan or zoom, but its
     // white dots and walks add bars to this option just like on the crawl map.
-    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter")) };
+    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter"), () => state.previewHidden) };
     const stopBars = () => state.suggestions[i].stops.map((s) => s.bar);
     const add = (bar, pos) => addToSuggestion(i, bar, pos);
     p.map = CrawlMap.create(card.querySelector(".sug-map"), {
@@ -1223,6 +1242,7 @@ function renderSuggestions() {
       onEdgeDrop: (leg, n) => add(p.nearby[n], leg + 1),
       onEdgeMenu: (leg) => edgeMenu(stopBars(), p.nearby, leg, add),
       onStopRemove: (n) => removeFromSuggestion(i, n),
+      onNearbyCluster: (members) => clusterMenu(stopBars(), members.map((n) => p.nearby[n]), add),
     });
     previews.push(p);
     drawSuggestion(i, { refit: true });

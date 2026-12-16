@@ -51,7 +51,7 @@ const CrawlMap = (() => {
   }
 
   function create(container, { onStop = null, onExtra = null, onDraw = null, onView = null, label = "Map of the crawl route", interactive = true,
-    cooperative = false, onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null, onStopRemove = null } = {}) {
+    cooperative = false, onNearby = null, onEdgeDrop = null, onEdgeMenu = null, onPerson = null, onStopRemove = null, onNearbyCluster = null } = {}) {
     container.classList.add("cm");
     container.innerHTML = "";
     const svg = el("svg", { class: "cm-svg", role: "img", "aria-label": label }, container);
@@ -121,6 +121,7 @@ const CrawlMap = (() => {
       svg.style.setProperty("--cm-s", s);
       svg.classList.toggle("cm-far", s > 7); // zoomed out past street level: lighter streets and dots
       viewChanged();
+      if (data.nearby?.length && Math.abs(s - nearScale) > nearScale * 0.01) { if (!edge) fanned = null; renderNearby(); }
       gMarks.querySelectorAll("[data-at]").forEach((g) => g.setAttribute("transform", `translate(${g.dataset.at}) scale(${s})`));
       // Stop names: hide a name that would overlap another pin or name at this zoom.
       const boxes = [];
@@ -328,11 +329,6 @@ const CrawlMap = (() => {
         }
         return g;
       };
-      (data.nearby || []).forEach((b, i) => {
-        const g = mark(b.lat, b.lon, "cm-nearby", `<circle r="7"/>`, onNearby && (() => onNearby(i)), b.name);
-        g.dataset.nearby = i;
-        if (b.color) g.style.setProperty("--k", b.color); // fill by bar kind
-      });
       (data.extras || []).forEach((x, i) => mark(x.lat, x.lon, "cm-extra" + (x.top ? " cm-top" : ""),
         `<circle r="10"/><text dy="0.35em" text-anchor="middle">${x.label ?? i + 1}</text>`, onExtra && (() => onExtra(i)), x.name));
       if (data.end) mark(data.end.lat, data.end.lon, "cm-end", `<circle r="9"/><text dy="0.35em" text-anchor="middle">🏁</text><text class="cm-pin-name" x="14" dy="0.35em"></text>`, null, data.end.name)
@@ -350,6 +346,8 @@ const CrawlMap = (() => {
         if (onStopRemove) armStopRemove(g, i);
       });
       if (data.me) mark(data.me.lat, data.me.lon, "cm-me", `<circle class="cm-me-halo" r="16"/><circle r="7"/>`, null, "You are here");
+      fanned = null;
+      renderNearby();
       if (data.estimated && !data.preview) note.textContent = "Street routing unavailable: straight lines between stops";
     }
 
@@ -441,14 +439,125 @@ const CrawlMap = (() => {
       if (area && onDraw) onDraw(area);
     }
 
+    // ---- nearby bars ---------------------------------------------------------------
+    // Dots that would touch on screen merge into one dot that grows a step per extra bar and
+    // is split like a pie by the bars' kind colours. Tapping it lists its bars; dragging a
+    // walk over it spreads its bars out in a ring so one can be picked.
+    const NEAR_R = 7, NEAR_STEP = 2.5, NEAR_MAX = 19; // screen px
+    const NEAR_FAR = 2.5; // metres per pixel: zoomed out further than this, nearby bars hide
+    const nearHint = document.createElement("div");
+    nearHint.className = "cm-near-hint";
+    nearHint.hidden = true;
+    nearHint.textContent = "Zoom in to see other bars nearby";
+    container.appendChild(nearHint);
+    const clusterR = (n) => Math.min(NEAR_MAX, NEAR_R + NEAR_STEP * (n - 1));
+    let clusters = []; // {x, y (map metres), members: [nearby index]}
+    let nearPos = []; // where each bar drawn on its own sits (map metres)
+    let nearScale = 0; // metres per pixel when last laid out
+    let fanned = null; // index of the cluster spread out under a dragged walk
+    function layoutNearby(s) {
+      clusters = [];
+      (data.nearby || []).forEach((b, i) => {
+        const [x, y] = project(b.lat, b.lon);
+        const c = clusters.find((c) => Math.hypot(c.x - x, c.y - y) / s < clusterR(c.members.length) + NEAR_R);
+        if (!c) { clusters.push({ x, y, members: [i] }); return; }
+        c.members.push(i);
+        c.x += (x - c.x) / c.members.length;
+        c.y += (y - c.y) / c.members.length;
+      });
+      // A grown dot can reach its neighbours: merge until none touch.
+      for (let pass = 0; pass < 4; pass++) {
+        let merged = false;
+        for (let a = 0; a < clusters.length; a++) {
+          for (let b = a + 1; b < clusters.length; b++) {
+            const A = clusters[a], B = clusters[b];
+            if (Math.hypot(A.x - B.x, A.y - B.y) / s >= clusterR(A.members.length) + clusterR(B.members.length)) continue;
+            const n = A.members.length + B.members.length;
+            A.x = (A.x * A.members.length + B.x * B.members.length) / n;
+            A.y = (A.y * A.members.length + B.y * B.members.length) / n;
+            A.members.push(...B.members);
+            clusters.splice(b--, 1);
+            merged = true;
+          }
+        }
+        if (!merged) break;
+      }
+    }
+    function pieHtml(members, r) {
+      const counts = new Map();
+      for (const i of members) { const c = data.nearby[i].color || "#fff"; counts.set(c, (counts.get(c) || 0) + 1); }
+      const parts = [...counts].sort((a, b) => b[1] - a[1]);
+      if (parts.length === 1) return `<circle r="${r}" style="fill:${parts[0][0]}"/>`;
+      // Past 3 kinds a pie is too busy: show how many bars instead.
+      if (parts.length > 3) return `<circle class="cm-count" r="${r}"/><text dy="0.35em" text-anchor="middle">${members.length}</text>`;
+      let a0 = -Math.PI / 2, html = "";
+      for (const [color, n] of parts) {
+        const a1 = a0 + (n / members.length) * 2 * Math.PI;
+        const [x0, y0, x1, y1] = [r * Math.cos(a0), r * Math.sin(a0), r * Math.cos(a1), r * Math.sin(a1)].map((v) => v.toFixed(2));
+        html += `<path d="M0 0L${x0} ${y0}A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1} ${y1}Z" style="fill:${color}"/>`;
+        a0 = a1;
+      }
+      return html + `<circle class="cm-cluster-rim" r="${r}"/>`;
+    }
+    function renderNearby() {
+      gMarks.querySelectorAll(".cm-nearby, .cm-cluster, .cm-fan").forEach((g) => g.remove());
+      const nb = data.nearby || [];
+      nearPos = [];
+      clusters = [];
+      const s = view ? 1 / pxPerM() : 1;
+      nearScale = s;
+      nearHint.hidden = !nb.length || s <= NEAR_FAR;
+      if (!nb.length || !origin || s > NEAR_FAR) return;
+      layoutNearby(s);
+      const first = gMarks.firstChild;
+      const put = (tag, attrs, html, onClick, title) => {
+        const g = el(tag, attrs, gMarks);
+        gMarks.insertBefore(g, first); // under the stops
+        if (html) g.innerHTML = html;
+        if (title) el("title", {}, g).textContent = title;
+        if (onClick) {
+          g.setAttribute("role", "button");
+          g.setAttribute("tabindex", 0);
+          g.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(); });
+          g.addEventListener("keydown", (ev) => { if (ev.key === "Enter") onClick(); });
+        }
+        if (attrs["data-at"]) g.setAttribute("transform", `translate(${attrs["data-at"]}) scale(${s})`);
+        return g;
+      };
+      clusters.forEach((c, ci) => {
+        const n = c.members.length;
+        if (n > 1 && ci !== fanned) {
+          const names = c.members.map((i) => nb[i].name);
+          put("g", { class: "cm-cluster", "data-at": `${c.x.toFixed(1)} ${c.y.toFixed(1)}`, "data-cluster": ci }, pieHtml(c.members, clusterR(n)),
+            () => { if (onNearbyCluster) onNearbyCluster(c.members); else { fanned = ci; renderNearby(); } },
+            `${n} bars: ${names.slice(0, 4).join(", ")}${n > 4 ? "…" : ""}`);
+          return;
+        }
+        const ring = n > 1 ? Math.max(24, n * 7) * s : 0;
+        c.members.forEach((i, k) => {
+          const a = -Math.PI / 2 + (k * 2 * Math.PI) / n;
+          const [x, y] = ring ? [c.x + ring * Math.cos(a), c.y + ring * Math.sin(a)] : project(nb[i].lat, nb[i].lon);
+          if (ring) put("path", { class: "cm-fan", d: `M${c.x.toFixed(1)} ${c.y.toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}` });
+          nearPos[i] = [x, y];
+          const g = put("g", { class: "cm-nearby", "data-at": `${x.toFixed(1)} ${y.toFixed(1)}`, "data-nearby": i }, `<circle r="${NEAR_R}"/>`,
+            onNearby && (() => onNearby(i)), nb[i].name);
+          if (nb[i].color) g.style.setProperty("--k", nb[i].color);
+          if (edge?.target === i) g.classList.add("cm-target");
+        });
+      });
+    }
+
     // ---- dragging a walk onto a bar ---------------------------------------------
     let edge = null; // {leg, id, x, y, armed, moved, touch, target, timer}
     function nearbyAt(ev) {
       const [x, y] = toMap(ev);
-      let best = null, bestD = 28 / pxPerM(); // within 28 px on screen
-      (data.nearby || []).forEach((b, i) => {
-        const [bx, by] = project(b.lat, b.lon);
-        const d = Math.hypot(bx - x, by - y);
+      const s = 1 / pxPerM();
+      // Over a merged dot: spread its bars out so one can be picked.
+      const ci = clusters.findIndex((c, k) => k !== fanned && c.members.length > 1 && Math.hypot(c.x - x, c.y - y) / s < clusterR(c.members.length) + 10);
+      if (ci >= 0) { fanned = ci; renderNearby(); }
+      let best = null, bestD = 28 * s; // within 28 px on screen
+      nearPos.forEach((p, i) => {
+        const d = p ? Math.hypot(p[0] - x, p[1] - y) : Infinity;
         if (d < bestD) { best = i; bestD = d; }
       });
       return best;
@@ -475,6 +584,7 @@ const CrawlMap = (() => {
       rubber(null);
       gMarks.querySelector(".cm-target")?.classList.remove("cm-target");
       container.classList.remove("cm-edge-dragging", "cm-has-target");
+      if (fanned != null) { fanned = null; renderNearby(); }
       if (cancelled || !e.armed) return;
       if (e.target != null && onEdgeDrop) onEdgeDrop(e.leg, e.target);
       else if (!e.moved && onEdgeMenu) onEdgeMenu(e.leg, ev.clientX, ev.clientY); // a tap or hold without dragging: the list
