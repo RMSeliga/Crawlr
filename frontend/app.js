@@ -49,8 +49,7 @@ const state = {
   swap: null, // {index, options, kinds:Set, shown:[]}
   me: null, // {lat, lon} while "Show me" is on
   nearby: [], // other bars near the crawl, as drawn on the map (index = dot)
-  nearbyHidden: new Set(), // kinds left off the map by the nearby filter (map view only, not the planner)
-  previewHidden: new Set(), // kinds left off the plan previews: at first every type the plan's bar types leave out
+  nearbyHidden: new Set(), // kinds left off every map's nearby dots (crawl map and plan previews share it)
   activeStep: null, // "leg:step" highlighted on the map
 };
 
@@ -287,7 +286,8 @@ function shownNearby() {
 /** A "Nearby bars" button and its kind chips, over a map (the crawl map and each plan
     preview have one). Only kinds that have a bar nearby get a chip; which kinds are hidden
     is shared by every map, and the planner's own bar type choice is untouched. */
-function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
+function makeNearbyFilter(box) {
+  const hidden = () => state.nearbyHidden;
   box.classList.add("nearby-filter");
   box.hidden = true;
   box.innerHTML = `<button type="button" class="ghost small nearby-btn" aria-expanded="false">Nearby bars</button>
@@ -301,7 +301,7 @@ function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
   btn.onclick = () => toggleNearbyPanel(box, panel.hidden);
   panel.addEventListener("click", (e) => {
     const all = e.target.closest("[data-all]")?.dataset.all;
-    if (all) setKindsHidden(kinds, all === "off", hidden());
+    if (all) setKindsHidden(kinds, all === "off");
   });
   return {
     /** Redraws the chips for these bars and returns the ones to show. */
@@ -322,7 +322,7 @@ function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
         chip.className = "chip" + (on ? " on" : "");
         chip.setAttribute("aria-pressed", on);
         chip.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}<span class="count">${counts.get(k)}</span>`;
-        chip.onclick = () => setKindsHidden([k], on, hidden());
+        chip.onclick = () => setKindsHidden([k], on);
         chips.appendChild(chip);
       }
       return all.filter((b) => !hidden().has(kindKey(b.kind)));
@@ -330,13 +330,17 @@ function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
   };
 }
 
-/** hidden: the crawl map's kinds (kept between visits) or the plan previews' (state.previewHidden). */
-function setKindsHidden(kinds, hide, hidden = state.nearbyHidden) {
-  for (const k of kinds) if (hide) hidden.add(k); else hidden.delete(k);
-  if (hidden === state.nearbyHidden) try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...hidden])); } catch { /* private mode */ }
+/** Hides or shows these kinds on every map (kept between visits). */
+function setKindsHidden(kinds, hide) {
+  for (const k of kinds) if (hide) state.nearbyHidden.add(k); else state.nearbyHidden.delete(k);
+  saveNearbyHidden();
   closeMapMenu();
   drawCrawl();
   previews.forEach((_, i) => drawSuggestion(i));
+}
+
+function saveNearbyHidden() {
+  try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...state.nearbyHidden])); } catch { /* private mode */ }
 }
 
 function toggleNearbyPanel(box, open) {
@@ -1200,13 +1204,15 @@ async function runSuggest(ev) {
   }
 }
 
-/** The plan previews show the bar types ticked in the plan form, following the ticks as they
-    change; each preview's Nearby bars chips can still widen that until the next tick. Picking a
-    crawl copies this onto the crawl map's own filter. */
+/** Every map's nearby dots follow the bar types ticked in the plan form as the ticks change.
+    Any map's Nearby bars chips can still change that, for all the maps, until the next tick;
+    a crawl picked from the previews starts with whatever was showing. */
 function syncPreviewTypes({ redraw = true } = {}) {
   const ticked = new Set([...document.querySelectorAll("#kind-chips input:checked")].map((i) => kindKey(i.value)));
-  state.previewHidden = new Set(ticked.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !ticked.has(k)) : []);
-  if (redraw) previews.forEach((_, i) => drawSuggestion(i));
+  state.nearbyHidden.clear();
+  if (ticked.size) state.bars.forEach((b) => { const k = kindKey(b.kind); if (!ticked.has(k)) state.nearbyHidden.add(k); });
+  saveNearbyHidden();
+  if (redraw) { drawCrawl(); previews.forEach((_, i) => drawSuggestion(i)); }
 }
 
 function renderSuggestions() {
@@ -1231,7 +1237,7 @@ function renderSuggestions() {
     out.appendChild(card);
     // The preview is a small map in a scrolling list, so it doesn't pan or zoom, but its
     // white dots and walks add bars to this option just like on the crawl map.
-    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter"), () => state.previewHidden) };
+    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter")) };
     const stopBars = () => state.suggestions[i].stops.map((s) => s.bar);
     const add = (bar, pos) => addToSuggestion(i, bar, pos);
     p.map = CrawlMap.create(card.querySelector(".sug-map"), {
@@ -1373,9 +1379,6 @@ function useSuggestion(i) {
   const sug = state.suggestions[i];
   if (state.crawl.stops.length && !confirm("Replace your current crawl with this one?")) return;
   closeSwap();
-  // The crawl map starts with the same bar types the previews were showing.
-  state.nearbyHidden.clear();
-  setKindsHidden([...state.previewHidden], true);
   state.crawl = { id: null, title: state.crawl.title, date: $("#suggest-form").date.value || state.crawl.date || null,
     start_time: sug.stops[0]?.arrive_at || "20:00", stops: stopsFromApi(sug.stops), end_leg: sug.end_leg || null, origin: "plan" };
   $("#start-time").value = state.crawl.start_time;
