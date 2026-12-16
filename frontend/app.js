@@ -50,6 +50,7 @@ const state = {
   me: null, // {lat, lon} while "Show me" is on
   nearby: [], // other bars near the crawl, as drawn on the map (index = dot)
   nearbyHidden: new Set(), // kinds left off the map by the nearby filter (map view only, not the planner)
+  previewHidden: new Set(), // kinds left off the plan previews: at first every kind the plan's vibes leave out
   activeStep: null, // "leg:step" highlighted on the map
 };
 
@@ -198,6 +199,7 @@ const crawlMap = CrawlMap.create($("#crawl-map"), {
   },
   onNearby: (i) => barInfo(crawlBars(), state.nearby[i], insertStop),
   onStopRemove: (i) => removeStop(i),
+  onNearbyCluster: (members) => clusterMenu(crawlBars(), members.map((i) => state.nearby[i]), insertStop),
   onEdgeDrop: (leg, i) => insertStop(state.nearby[i], leg + 1),
   onEdgeMenu: (leg) => edgeMenu(crawlBars(), state.nearby, leg, insertStop, nearbyBars().length > 0),
   onExtra: (i) => {
@@ -285,7 +287,7 @@ function shownNearby() {
 /** A "Nearby bars" button and its kind chips, over a map (the crawl map and each plan
     preview have one). Only kinds that have a bar nearby get a chip; which kinds are hidden
     is shared by every map, and the planner's own vibe choice is untouched. */
-function makeNearbyFilter(box) {
+function makeNearbyFilter(box, hidden = () => state.nearbyHidden) {
   box.classList.add("nearby-filter");
   box.hidden = true;
   box.innerHTML = `<button type="button" class="ghost small nearby-btn" aria-expanded="false">Nearby bars</button>
@@ -299,7 +301,7 @@ function makeNearbyFilter(box) {
   btn.onclick = () => toggleNearbyPanel(box, panel.hidden);
   panel.addEventListener("click", (e) => {
     const all = e.target.closest("[data-all]")?.dataset.all;
-    if (all) setKindsHidden(kinds, all === "off");
+    if (all) setKindsHidden(kinds, all === "off", hidden());
   });
   return {
     /** Redraws the chips for these bars and returns the ones to show. */
@@ -309,28 +311,29 @@ function makeNearbyFilter(box) {
       kinds = [...Object.keys(KINDS).filter((k) => counts.has(k)), ...[...counts.keys()].filter((k) => !KINDS[k])];
       box.hidden = !kinds.length;
       if (!kinds.length) toggleNearbyPanel(box, false);
-      const off = kinds.filter((k) => state.nearbyHidden.has(k)).length;
+      const off = kinds.filter((k) => hidden().has(k)).length;
       btn.textContent = off ? `Nearby bars · ${kinds.length - off} of ${kinds.length} kinds` : "Nearby bars";
       btn.classList.toggle("filtered", off > 0);
       chips.innerHTML = "";
       for (const k of kinds) {
-        const on = !state.nearbyHidden.has(k);
+        const on = !hidden().has(k);
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = "chip" + (on ? " on" : "");
         chip.setAttribute("aria-pressed", on);
         chip.innerHTML = `<span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}<span class="count">${counts.get(k)}</span>`;
-        chip.onclick = () => setKindsHidden([k], on);
+        chip.onclick = () => setKindsHidden([k], on, hidden());
         chips.appendChild(chip);
       }
-      return all.filter((b) => !state.nearbyHidden.has(kindKey(b.kind)));
+      return all.filter((b) => !hidden().has(kindKey(b.kind)));
     },
   };
 }
 
-function setKindsHidden(kinds, hide) {
-  for (const k of kinds) if (hide) state.nearbyHidden.add(k); else state.nearbyHidden.delete(k);
-  try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...state.nearbyHidden])); } catch { /* private mode */ }
+/** hidden: the crawl map's kinds (kept between visits) or the plan previews' (state.previewHidden). */
+function setKindsHidden(kinds, hide, hidden = state.nearbyHidden) {
+  for (const k of kinds) if (hide) hidden.add(k); else hidden.delete(k);
+  if (hidden === state.nearbyHidden) try { localStorage.setItem(LS_NEARBY_HIDE, JSON.stringify([...hidden])); } catch { /* private mode */ }
   closeMapMenu();
   drawCrawl();
   previews.forEach((_, i) => drawSuggestion(i));
@@ -394,6 +397,13 @@ function barInfo(stopBars, bar, add) {
   showMapMenu(bar.name, kindLabel(bar.kind),
     [{ label: `Add as stop ${best.pos + 1}`, sub: `${where} · ${fmtExtra(best.extra)}`, onClick: () => add(bar, best.pos) }],
     { body: `<div class="bar-info">${rows}</div>`, dot: kindColor(bar.kind) });
+}
+
+/** Several nearby bars drawn as one dot: pick one to see it. */
+function clusterMenu(stopBars, bars, add) {
+  const kinds = [...new Set(bars.map((b) => kindLabel(b.kind)))];
+  showMapMenu(`${bars.length} bars here`, kinds.join(" · "),
+    bars.map((b) => ({ label: b.name, sub: `${kindLabel(b.kind)} · ${fmtExtra(Math.min(...Array.from({ length: stopBars.length + 1 }, (_, pos) => detour(stopBars, b, pos))))}`, onClick: () => barInfo(stopBars, b, add) })));
 }
 
 /** The nearby bars that add the least walking to one walk between two stops. */
@@ -1179,6 +1189,9 @@ async function runSuggest(ev) {
     out.scrollIntoView({ behavior: "smooth", block: "start" });
     try {
       state.suggestions = await api("/api/suggest", { method: "POST", body: { city_id: state.city.id, prefs } });
+      // Previews show the kinds picked as vibes at first; their Nearby bars chips can widen that.
+      const vibes = new Set((prefs.kinds || []).map(kindKey));
+      state.previewHidden = new Set(vibes.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !vibes.has(k)) : []);
     } catch (e) {
       out.innerHTML = `<p class="status error">${esc(e.message)}</p>`;
       return;
@@ -1211,7 +1224,7 @@ function renderSuggestions() {
     out.appendChild(card);
     // The preview is a small map in a scrolling list, so it doesn't pan or zoom, but its
     // white dots and walks add bars to this option just like on the crawl map.
-    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter")) };
+    const p = { card, map: null, nearby: [], filter: makeNearbyFilter(card.querySelector(".sug-filter"), () => state.previewHidden) };
     const stopBars = () => state.suggestions[i].stops.map((s) => s.bar);
     const add = (bar, pos) => addToSuggestion(i, bar, pos);
     p.map = CrawlMap.create(card.querySelector(".sug-map"), {
@@ -1223,6 +1236,7 @@ function renderSuggestions() {
       onEdgeDrop: (leg, n) => add(p.nearby[n], leg + 1),
       onEdgeMenu: (leg) => edgeMenu(stopBars(), p.nearby, leg, add),
       onStopRemove: (n) => removeFromSuggestion(i, n),
+      onNearbyCluster: (members) => clusterMenu(stopBars(), members.map((n) => p.nearby[n]), add),
     });
     previews.push(p);
     drawSuggestion(i, { refit: true });
