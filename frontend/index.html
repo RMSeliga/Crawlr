@@ -187,16 +187,7 @@
         <div class="crawl-map-wrap">
           <div id="crawl-map" class="crawl-map"></div>
           <button type="button" id="locate-btn" class="ghost small locate" aria-pressed="false">Show me</button>
-          <div id="nearby-filter" class="nearby-filter" hidden>
-            <button type="button" id="nearby-filter-btn" class="ghost small" aria-expanded="false" aria-controls="nearby-filter-panel">Nearby bars</button>
-            <div id="nearby-filter-panel" class="nearby-panel" role="group" aria-label="Kinds of nearby bars to show" hidden>
-              <div class="nearby-panel-head">
-                <b>Show nearby</b>
-                <span class="nearby-panel-actions"><button type="button" class="ghost small" data-all="on">All</button><button type="button" class="ghost small" data-all="off">None</button></span>
-              </div>
-              <div id="nearby-chips" class="chips"></div>
-            </div>
-          </div>
+          <div id="nearby-filter" class="nearby-filter" hidden></div>
         </div>
         <div class="crawl-panel">
           <div class="row">
@@ -207,7 +198,7 @@
             <label>Start time <input id="start-time" type="time" value="20:00"></label>
           </div>
           <div id="totals" class="totals" hidden></div>
-          <p class="muted small map-tip">Coloured dots on the map are other bars nearby; use Nearby bars on the map to pick which kinds show. Tap a dot to add it, or drag a walk between two stops onto it (on a phone, press and hold the walk first). Right-click or hold a walk for a list.</p>
+          <p class="muted small map-tip">Coloured dots on the map are other bars nearby; use Nearby bars on the map to pick which kinds show. Tap a dot to see the bar and add it, or drag a walk between two stops onto it (on a phone, press and hold the walk first). Right-click or hold a walk for a list, and a stop to remove it.</p>
 
           <nav class="tabs" role="tablist">
             <button class="tab active" data-tab="route" role="tab" type="button">Directions</button>
@@ -220,6 +211,7 @@
 
           <div class="tab-body" id="tab-edit" hidden>
             <ol id="stops" class="stops"></ol>
+            <p class="muted small swipe-tip">Drag ⠿ to reorder. Swipe a bar left to remove it, or hold its number on the map.</p>
             <section id="swap-panel" class="swap-panel" hidden>
               <div class="row">
                 <h3 class="grow" id="swap-title">Find a swap</h3>

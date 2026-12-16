@@ -60,6 +60,7 @@ class OverpassProvider:
                     kind=KIND_MAP.get(tags.get("amenity", ""), "bar"),
                     address=street or None,
                     website=tags.get("website") or tags.get("contact:website"),
+                    phone=tags.get("phone") or tags.get("contact:phone"),
                     opening_hours=tags.get("opening_hours"),
                     source="osm",
                 )
