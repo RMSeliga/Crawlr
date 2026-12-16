@@ -982,7 +982,7 @@ function renderKindChips() {
     label.className = "chip" + (ticked.has(k) ? " on" : "");
     label.title = KINDS[k].desc; // hover help on desktop; phones use the "?" list
     label.innerHTML = `<input type="checkbox" value="${k}" ${ticked.has(k) ? "checked" : ""}><span class="dot" style="background:${kindColor(k)}"></span>${esc(kindLabel(k))}`;
-    label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); };
+    label.querySelector("input").onchange = (e) => { label.classList.toggle("on", e.target.checked); renderSplit(); syncPreviewTypes(); };
     box.appendChild(label);
   }
   // The "?" next to Bar type lists what each shown kind means (works on tap, so phones get it too).
@@ -1189,17 +1189,23 @@ async function runSuggest(ev) {
     out.scrollIntoView({ behavior: "smooth", block: "start" });
     try {
       state.suggestions = await api("/api/suggest", { method: "POST", body: { city_id: state.city.id, prefs } });
-      // Previews show the bar types picked in the plan at first; their Nearby bars chips can widen that.
-      const vibes = new Set((prefs.kinds || []).map(kindKey));
-      state.previewHidden = new Set(vibes.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !vibes.has(k)) : []);
     } catch (e) {
       out.innerHTML = `<p class="status error">${esc(e.message)}</p>`;
       return;
     }
+    syncPreviewTypes({ redraw: false });
     renderSuggestions();
   } finally {
     submit.disabled = false;
   }
+}
+
+/** The plan previews show the bar types ticked in the plan form, following the ticks as they
+    change; each preview's Nearby bars chips can still widen that until the next tick. */
+function syncPreviewTypes({ redraw = true } = {}) {
+  const ticked = new Set([...document.querySelectorAll("#kind-chips input:checked")].map((i) => kindKey(i.value)));
+  state.previewHidden = new Set(ticked.size ? state.bars.map((b) => kindKey(b.kind)).filter((k) => !ticked.has(k)) : []);
+  if (redraw) previews.forEach((_, i) => drawSuggestion(i));
 }
 
 function renderSuggestions() {
