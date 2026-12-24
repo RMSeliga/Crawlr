@@ -82,7 +82,7 @@ function renderLive() {
     <div class="now-label">${isLive ? "Now" : "Last stop"}</div>
     <div class="now-name">${esc(stopName(crawl, now?.bar_id))}</div>
     <div class="muted small">${esc(now?.arrive_at || "")}${now?.leave_at ? "–" + esc(now.leave_at) : ""}${now?.bar?.address ? " · " + esc(now.bar.address) : ""}</div>
-    ${next && isLive ? `<div class="next">Next: <b>${esc(next.bar?.name || next.bar_id)}</b>${next.walk_min_from_prev != null ? ` · 🚶 ${Math.max(1, Math.round(next.walk_min_from_prev))} min` : ""}${next.arrive_at ? ` · ${esc(next.arrive_at)}` : ""}</div>` : ""}
+    ${next && isLive ? `<div class="next">Next: <b>${esc(next.bar?.name || next.bar_id)}</b><span id="next-walk"></span>${next.arrive_at ? ` · ${esc(next.arrive_at)}` : ""}</div>` : ""}
     ${live.organiser && isLive ? `<div class="row stop-nav">
       <button class="ghost" id="prev-stop" ${i <= 0 ? "disabled" : ""}>◀ Back</button>
       <button class="primary" id="next-stop" ${next ? "" : "disabled"}>We're moving on ▶</button></div>` : ""}`;
@@ -505,7 +505,11 @@ function renderLiveDirections() {
   if (!show) return;
   const legs = mapState.route?.legs || [];
   const leg = legs[i];
-  $("#live-dir-title").textContent = `Walk to ${next.bar?.name || "the next bar"}${leg ? ` · ${Math.max(1, Math.round(leg.walk_min))} min` : ""}`;
+  const nextMins = walkMins(i + 1);
+  // The "Now" card is drawn before the walking route is in, so its walk time is filled in here.
+  const nextWalk = $("#next-walk");
+  if (nextWalk) nextWalk.textContent = nextMins != null ? ` · 🚶 ${nextMins} min` : "";
+  $("#live-dir-title").textContent = `Walk to ${next.bar?.name || "the next bar"}${nextMins != null ? ` · ${nextMins} min` : ""}`;
   $("#live-dir-steps").innerHTML = leg?.steps?.length
     ? stepsHtml(leg, i, next.bar?.name || "", mapState.activeStep)
     : '<li class="step muted">Finding the walking route…</li>';
@@ -518,9 +522,8 @@ function renderLiveDirections() {
   stops.forEach((s, n) => {
     if (n > 0) {
       const l = legs[n - 1];
-      const mins = Math.max(1, Math.round(l ? l.walk_min : s.walk_min_from_prev || 0));
       const open = wasOpen.has(n - 1) ? wasOpen.get(n - 1) : n - 1 === i;
-      parts.push(`<li class="dir-leg"><details data-leg="${n - 1}" ${open ? "open" : ""}><summary>Walk ${mins} min${l ? ` · ${fmtDist(l.distance_m)}` : ""}</summary>`
+      parts.push(`<li class="dir-leg"><details data-leg="${n - 1}" ${open ? "open" : ""}><summary>Walk ${walkMins(n) ?? 1} min${l ? ` · ${fmtDist(l.distance_m)}` : ""}</summary>`
         + `<ol class="steps">${l ? stepsHtml(l, n - 1, s.bar?.name || "", mapState.activeStep) : ""}</ol></details></li>`);
     }
     parts.push(`<li class="dir-stop${n === i ? " here" : ""}" data-live-stop="${n}" tabindex="0"><span class="num">${n + 1}</span>`

@@ -182,15 +182,21 @@ $("#locate-btn").addEventListener("click", toggleShowMe);
 // ------------------------------------------------------------------ directions
 const openLegs = new Set(); // walks opened in the route list, kept open across refreshes
 
+/** Whole minutes to walk to stop i from the one before: the walking route's time once it is
+ *  loaded, the time saved with the crawl until then. Null when neither is known. */
+function walkMins(i) {
+  const mins = mapState.route?.legs?.[i - 1]?.walk_min ?? view.crawl.stops[i]?.walk_min_from_prev;
+  return mins == null ? null : Math.max(1, Math.round(mins));
+}
+
 /** The walk between stop i-1 and stop i as a collapsible list of steps. */
 function legItem(i) {
   const stops = view.crawl.stops;
   const leg = mapState.route?.legs?.[i - 1];
-  const mins = leg ? leg.walk_min : stops[i].walk_min_from_prev;
   const li = document.createElement("li");
   li.className = "leg walk";
   li.dataset.to = i;
-  const head = `🚶 Walk ${Math.max(1, Math.round(mins || 0))} min${leg ? ` · ${fmtDist(leg.distance_m)}` : ""}`;
+  const head = `🚶 Walk ${walkMins(i) ?? 1} min${leg ? ` · ${fmtDist(leg.distance_m)}` : ""}`;
   if (!leg?.steps?.length) { li.textContent = head; return li; }
   li.innerHTML = `<details ${openLegs.has(i) ? "open" : ""}><summary>${head}</summary><ol class="steps">${stepsHtml(leg, i - 1, stops[i].bar?.name || "", mapState.activeStep)}</ol></details>`;
   li.querySelector("details").addEventListener("toggle", (e) => { if (e.target.open) openLegs.add(i); else openLegs.delete(i); });
